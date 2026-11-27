@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { forwardRef, useId, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { cx } from './ui';
 
 export const inputCls =
@@ -24,11 +24,15 @@ function FieldShell({ id, label, error, hint, required, className, labelAction, 
   );
 }
 
-export function TextField({ label, error, hint, required, className, ...rest }: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
+export const TextField = forwardRef<HTMLInputElement, FieldProps & InputHTMLAttributes<HTMLInputElement>>(function TextField(
+  { label, error, hint, required, className, ...rest },
+  ref,
+) {
   const id = useId();
   return (
     <FieldShell id={id} label={label} error={error} hint={hint} required={required} className={className}>
       <input
+        ref={ref}
         id={id}
         required={required}
         aria-invalid={!!error || undefined}
@@ -38,7 +42,7 @@ export function TextField({ label, error, hint, required, className, ...rest }: 
       />
     </FieldShell>
   );
-}
+});
 
 export function TextArea({ label, error, hint, required, className, ...rest }: FieldProps & TextareaHTMLAttributes<HTMLTextAreaElement>) {
   const id = useId();

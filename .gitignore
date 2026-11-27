@@ -6,3 +6,10 @@ out/
 *.tsbuildinfo
 next-env.d.ts
 coverage/
+
+# Android / Capacitor build artifacts (keep android/ project config tracked)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/

@@ -68,7 +68,7 @@ export function Modal({ open, onClose, title, children, wide }: {
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
           <h2 id={titleId} className="text-base font-semibold text-slate-900">{title}</h2>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button>
+          <button type="button" onClick={onClose} className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 items-center justify-center rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button>
         </div>
         <div className="px-5 py-4">{children}</div>
       </div>

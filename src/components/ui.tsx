@@ -35,8 +35,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       className={cx(
         'inline-flex items-center justify-center gap-2 rounded-lg font-semibold shadow-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed',
         size === 'sm' && 'px-2.5 py-1.5 text-xs',
-        size === 'md' && 'px-3.5 py-2 text-sm',
-        size === 'lg' && 'px-5 py-3 text-base',
+        size === 'md' && 'min-h-[44px] sm:min-h-0 px-3.5 py-2 text-sm',
+        size === 'lg' && 'min-h-[48px] px-5 py-3 text-base',
         BUTTON[variant],
         className,
       )}
@@ -56,7 +56,7 @@ export function LinkButton({ href, children, variant = 'secondary', size = 'md' 
       href={href}
       className={cx(
         'inline-flex items-center justify-center gap-2 rounded-lg font-semibold shadow-sm transition',
-        size === 'sm' ? 'px-2.5 py-1.5 text-xs' : size === 'lg' ? 'px-5 py-3 text-base' : 'px-3.5 py-2 text-sm',
+        size === 'sm' ? 'px-2.5 py-1.5 text-xs' : size === 'lg' ? 'min-h-[48px] px-5 py-3 text-base' : 'min-h-[44px] sm:min-h-0 px-3.5 py-2 text-sm',
         BUTTON[variant],
       )}
     >
@@ -219,7 +219,7 @@ export function Tabs<T extends string>({ tabs, value, onChange }: {
           aria-selected={t.value === value}
           onClick={() => onChange(t.value)}
           className={cx(
-            '-mb-px border-b-2 px-3 py-2 text-sm font-medium',
+            '-mb-px min-h-[44px] sm:min-h-0 border-b-2 px-3 py-2 text-sm font-medium',
             t.value === value ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-600 hover:text-slate-900',
           )}
         >

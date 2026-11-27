@@ -65,6 +65,43 @@ export default function PackagePage({ params }: { params: Promise<{ id: string }
         )}
         {p.status === 'CREATED' && <Alert tone="info">Print and attach the label to release this package for put-away.</Alert>}
 
+        <Card title="Quick tracking summary">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-lg bg-slate-50 p-3">
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Current qty</div>
+              <div className="mt-1 text-base font-bold text-slate-900">{fmtQty(p.current_quantity, p.unit_symbol)}</div>
+              <div className="text-xs text-slate-500">of {fmtQty(p.original_quantity, p.unit_symbol)}</div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3">
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Location</div>
+              <div className="mt-1 text-sm font-semibold text-slate-900">{p.location_display ?? 'Unassigned'}</div>
+              {p.location_is_quarantine && <div className="text-xs font-medium text-amber-700">Quarantine</div>}
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3">
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">QC / lot</div>
+              <div className="mt-1 text-sm font-semibold text-slate-900">{p.qc_status_display}</div>
+              <div className="truncate font-mono text-xs text-slate-600">{p.batch_number || 'No lot'}</div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3">
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Expiry / retest</div>
+              <div className="mt-1 text-sm font-semibold text-slate-900">{p.expiry_date ? fmtDate(p.expiry_date) : 'No expiry'}</div>
+              {p.retest_date && <div className="text-xs text-slate-600">Retest {fmtDate(p.retest_date)}</div>}
+            </div>
+          </div>
+          {(p.parent_package || p.child_packages.length > 0) && (
+            <div className="mt-3 border-t border-slate-100 pt-2.5 text-sm">
+              {p.parent_package && (
+                <p>Split from <Link className="font-mono text-brand-700 hover:underline" href={`/packages/${p.parent_package}`}>{p.parent_package_code}</Link>{p.split_reason && ` — ${p.split_reason}`}</p>
+              )}
+              {p.child_packages.length > 0 && (
+                <p className="mt-1">Split into: {p.child_packages.map((c, i) => (
+                  <span key={c.id}>{i > 0 && ', '}<Link className="font-mono text-brand-700 hover:underline" href={`/packages/${c.id}`}>{c.package_id}</Link></span>
+                ))}</p>
+              )}
+            </div>
+          )}
+        </Card>
+
         <Card title="Package">
           <DL items={[
             ['Quantity', <span key="q"><strong>{fmtQty(p.current_quantity, p.unit_symbol)}</strong> of {fmtQty(p.original_quantity, p.unit_symbol)} received</span>],
@@ -111,47 +148,98 @@ export default function PackagePage({ params }: { params: Promise<{ id: string }
           ]} />
           {tab === 'timeline' && (timeline.data ? <Timeline events={timeline.data} /> : timeline.error ? <ErrorState error={timeline.error} /> : <Loading />)}
           {tab === 'movements' && (movements.data ? (
-            <Table head={['When', 'Reason', 'From', 'To', 'Change', 'Balance', 'By', 'Reference']} empty={!movements.data.length}>
-              {movements.data.map((m) => (
-                <tr key={m.id}>
-                  <Td>{fmtDateTime(m.created_at)}</Td>
-                  <Td>{m.reason_display}</Td>
-                  <Td>{m.from_location_display ?? '—'}</Td>
-                  <Td>{m.to_location_display ?? '—'}</Td>
-                  <Td className={Number(m.quantity_delta) < 0 ? 'text-red-700' : Number(m.quantity_delta) > 0 ? 'text-emerald-700' : ''}>{Number(m.quantity_delta) > 0 ? '+' : ''}{fmtQty(m.quantity_delta, m.unit_symbol)}</Td>
-                  <Td>{fmtQty(m.balance_after, m.unit_symbol)}</Td>
-                  <Td>{m.performed_by_name}</Td>
-                  <Td className="font-mono text-xs">{m.reference_id || '—'}</Td>
-                </tr>
-              ))}
-            </Table>
+            <>
+              <div className="space-y-2 sm:hidden">
+                {!movements.data.length ? <p className="py-4 text-center text-sm text-slate-500">No movements yet.</p> : movements.data.map((m) => (
+                  <div key={m.id} className="rounded-lg border border-slate-200 p-3 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-slate-900">{m.reason_display}</span>
+                      <span className={Number(m.quantity_delta) < 0 ? 'font-semibold text-red-700' : Number(m.quantity_delta) > 0 ? 'font-semibold text-emerald-700' : 'text-slate-600'}>
+                        {Number(m.quantity_delta) > 0 ? '+' : ''}{fmtQty(m.quantity_delta, m.unit_symbol)}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-slate-600">
+                      {m.from_location_display ?? '—'} → {m.to_location_display ?? '—'} · Bal {fmtQty(m.balance_after, m.unit_symbol)}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      {fmtDateTime(m.created_at)} · {m.performed_by_name}{m.reference_id && ` · ${m.reference_id}`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden sm:block">
+                <Table head={['When', 'Reason', 'From', 'To', 'Change', 'Balance', 'By', 'Reference']} empty={!movements.data.length}>
+                  {movements.data.map((m) => (
+                    <tr key={m.id}>
+                      <Td>{fmtDateTime(m.created_at)}</Td>
+                      <Td>{m.reason_display}</Td>
+                      <Td>{m.from_location_display ?? '—'}</Td>
+                      <Td>{m.to_location_display ?? '—'}</Td>
+                      <Td className={Number(m.quantity_delta) < 0 ? 'text-red-700' : Number(m.quantity_delta) > 0 ? 'text-emerald-700' : ''}>{Number(m.quantity_delta) > 0 ? '+' : ''}{fmtQty(m.quantity_delta, m.unit_symbol)}</Td>
+                      <Td>{fmtQty(m.balance_after, m.unit_symbol)}</Td>
+                      <Td>{m.performed_by_name}</Td>
+                      <Td className="font-mono text-xs">{m.reference_id || '—'}</Td>
+                    </tr>
+                  ))}
+                </Table>
+              </div>
+            </>
           ) : <Loading />)}
           {tab === 'issues' && (role === 'FACTORY' ? <p className="text-sm text-slate-500">See your issues under Issues.</p> : issues.data ? (
-            <Table head={['Issue', 'Date', 'Factory', 'Order', 'Quantity', 'Status']} empty={!issues.data.results.length}>
-              {issues.data.results.map((iss) => (
-                <tr key={iss.id}>
-                  <Td><Link className="font-mono text-brand-700 hover:underline" href={`/issues/${iss.id}`}>{iss.issue_number}</Link></Td>
-                  <Td>{fmtDateTime(iss.issue_datetime)}</Td>
-                  <Td>{iss.factory_name}{iss.department_name && ` / ${iss.department_name}`}</Td>
-                  <Td>{iss.production_order || '—'}</Td>
-                  <Td>{fmtQty(iss.issue_lines.filter((l) => l.package === p.id).reduce((a, l) => a + Number(l.issued_quantity), 0), p.unit_symbol)}</Td>
-                  <Td><StatusBadge status={iss.status} /></Td>
-                </tr>
-              ))}
-            </Table>
+            <>
+              <div className="space-y-2 sm:hidden">
+                {!issues.data.results.length ? <p className="py-4 text-center text-sm text-slate-500">No issues recorded.</p> : issues.data.results.map((iss) => (
+                  <Link key={iss.id} href={`/issues/${iss.id}`} className="block rounded-lg border border-slate-200 p-3 text-sm active:bg-slate-50">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-brand-700">{iss.issue_number}</span>
+                      <StatusBadge status={iss.status} />
+                    </div>
+                    <div className="mt-1 text-xs text-slate-600">{iss.factory_name}{iss.department_name && ` / ${iss.department_name}`}</div>
+                    <div className="mt-1 text-xs text-slate-500">{fmtQty(iss.issue_lines.filter((l) => l.package === p.id).reduce((a, l) => a + Number(l.issued_quantity), 0), p.unit_symbol)} · {fmtDateTime(iss.issue_datetime)}</div>
+                  </Link>
+                ))}
+              </div>
+              <div className="hidden sm:block">
+                <Table head={['Issue', 'Date', 'Factory', 'Order', 'Quantity', 'Status']} empty={!issues.data.results.length}>
+                  {issues.data.results.map((iss) => (
+                    <tr key={iss.id}>
+                      <Td><Link className="font-mono text-brand-700 hover:underline" href={`/issues/${iss.id}`}>{iss.issue_number}</Link></Td>
+                      <Td>{fmtDateTime(iss.issue_datetime)}</Td>
+                      <Td>{iss.factory_name}{iss.department_name && ` / ${iss.department_name}`}</Td>
+                      <Td>{iss.production_order || '—'}</Td>
+                      <Td>{fmtQty(iss.issue_lines.filter((l) => l.package === p.id).reduce((a, l) => a + Number(l.issued_quantity), 0), p.unit_symbol)}</Td>
+                      <Td><StatusBadge status={iss.status} /></Td>
+                    </tr>
+                  ))}
+                </Table>
+              </div>
+            </>
           ) : <Loading />)}
           {tab === 'labels' && (
-            <Table head={['When', 'Event', 'By', 'Printer', 'Reason']} empty={!p.label_events.length}>
-              {p.label_events.map((e) => (
-                <tr key={e.id}>
-                  <Td>{fmtDateTime(e.created_at)}</Td>
-                  <Td>{humanize(e.event_type)}</Td>
-                  <Td>{e.printed_by_name}</Td>
-                  <Td>{e.printer_reference || '—'}</Td>
-                  <Td>{e.reprint_reason || '—'}</Td>
-                </tr>
-              ))}
-            </Table>
+            <>
+              <div className="space-y-2 sm:hidden">
+                {!p.label_events.length ? <p className="py-4 text-center text-sm text-slate-500">No label prints recorded.</p> : p.label_events.map((e) => (
+                  <div key={e.id} className="rounded-lg border border-slate-200 p-3 text-sm">
+                    <div className="font-semibold text-slate-900">{humanize(e.event_type)}</div>
+                    <div className="mt-1 text-xs text-slate-600">{e.printed_by_name}{e.printer_reference && ` · ${e.printer_reference}`}</div>
+                    <div className="mt-1 text-xs text-slate-500">{fmtDateTime(e.created_at)}{e.reprint_reason && ` · ${e.reprint_reason}`}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden sm:block">
+                <Table head={['When', 'Event', 'By', 'Printer', 'Reason']} empty={!p.label_events.length}>
+                  {p.label_events.map((e) => (
+                    <tr key={e.id}>
+                      <Td>{fmtDateTime(e.created_at)}</Td>
+                      <Td>{humanize(e.event_type)}</Td>
+                      <Td>{e.printed_by_name}</Td>
+                      <Td>{e.printer_reference || '—'}</Td>
+                      <Td>{e.reprint_reason || '—'}</Td>
+                    </tr>
+                  ))}
+                </Table>
+              </div>
+            </>
           )}
         </Card>
       </div>

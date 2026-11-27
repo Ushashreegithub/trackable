@@ -10,6 +10,8 @@ import { ErrorState, Loading, cx } from './ui';
 import { inputCls } from './forms';
 import { Icons } from './icons';
 import { Logo } from './brand/Logo';
+import { LANDING } from '@/lib/roles';
+import { MobileBackBar, MobileBottomBar } from '@/mobile';
 
 function initials(name: string) {
   return name.replace(/\[.*?\]/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
@@ -128,7 +130,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">{children}</main>
+      <main className="mx-auto max-w-7xl p-4 pb-24 sm:p-6 lg:p-8 lg:pb-8">
+        <MobileBackBar landingHref={LANDING[user.role] || '/packages'} canScan={user.role !== 'FACTORY'} />
+        {children}
+      </main>
+      <MobileBottomBar user={user} unreadCount={unread.data?.unread_count ?? 0} onLogout={logout} />
     </div>
   );
 }

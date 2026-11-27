@@ -1,12 +1,13 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui';
 import { PasswordField, TextField } from '@/components/forms';
 import { LANDING } from '@/lib/roles';
 import type { User } from '@/lib/types';
+import { isCompactViewport, shouldAutoFocusInput } from '@/mobile';
 
 /** Only same-app relative paths are allowed as a post-login destination (no open redirects). */
 export function safeNext(next: string | null): string | null {
@@ -23,6 +24,11 @@ export function LoginForm() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const usernameRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (shouldAutoFocusInput()) usernameRef.current?.focus();
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -52,7 +58,8 @@ export function LoginForm() {
       const user = data.user as User;
       qc.clear();
       qc.setQueryData(['auth/me', {}], user);
-      router.replace(safeNext(params.get('next')) || LANDING[user.role] || '/');
+      const mobileDefault = isCompactViewport() && user.role !== 'FACTORY' ? '/scan' : null;
+      router.replace(safeNext(params.get('next')) || mobileDefault || LANDING[user.role] || '/');
     } catch {
       setError('The server could not be reached. Check your connection.');
     } finally {
@@ -62,7 +69,7 @@ export function LoginForm() {
 
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
-      <TextField label="Username" autoComplete="username" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="e.g. demo_gate" />
+      <TextField ref={usernameRef} label="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="e.g. demo_gate" />
       <PasswordField label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
       <Button type="submit" className="w-full" size="lg" loading={busy}>Sign in</Button>

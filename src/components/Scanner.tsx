@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Modal } from './Dialog';
-import { Button, cx } from './ui';
+import { Button, Loading, cx } from './ui';
 import { inputCls } from './forms';
+import { shouldAutoFocusInput } from '@/mobile';
+import { notifyScanDetected } from '@/mobile/scanner';
 
 /**
  * Scanner-first input. USB keyboard-wedge scanners type the code and press Enter, so a focused
@@ -20,23 +22,27 @@ export function ScanBox({ onScan, label = 'Scan or type a code', placeholder = '
   const [camera, setCamera] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (autoFocus && shouldAutoFocusInput()) input.current?.focus();
+  }, [autoFocus]);
+
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
+    if (busy) return;
     const code = value.trim();
     if (!code) return;
     setValue('');
     onScan(code);
-    input.current?.focus();
+    if (shouldAutoFocusInput()) input.current?.focus();
   };
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+    <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row sm:items-end">
       <div className="flex-1">
         <label htmlFor="scan-input" className="block text-sm font-medium text-slate-700">{label}</label>
         <input
           id="scan-input"
           ref={input}
-          autoFocus={autoFocus}
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}
@@ -47,9 +53,9 @@ export function ScanBox({ onScan, label = 'Scan or type a code', placeholder = '
           className={cx(inputCls, 'mt-1 py-3 text-base font-mono')}
         />
       </div>
-      <div className="flex gap-2">
-        <Button type="submit" size="lg" loading={busy}>Open</Button>
-        <Button variant="secondary" size="lg" onClick={() => setCamera(true)} aria-label="Scan with camera">📷 Camera</Button>
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        <Button type="submit" size="lg" loading={busy} className="w-full sm:w-auto">Open</Button>
+        <Button variant="secondary" size="lg" onClick={() => setCamera(true)} aria-label="Scan with camera" className="w-full sm:w-auto">📷 Camera</Button>
       </div>
       <CameraScanner
         open={camera}
@@ -67,6 +73,8 @@ export function CameraScanner({ open, onClose, onDetected }: {
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // Parents pass inline callbacks; keep the camera running across their re-renders.
   const onDetectedRef = useRef(onDetected);
   onDetectedRef.current = onDetected;
@@ -78,15 +86,18 @@ export function CameraScanner({ open, onClose, onDetected }: {
     let zxingControls: { stop: () => void } | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     setError(null);
+    setStarting(true);
 
     const done = (code: string) => {
       if (stopped) return;
       stopped = true;
+      void notifyScanDetected();
       onDetectedRef.current(code);
     };
 
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
+        setStarting(false);
         setError('Camera access needs HTTPS (or localhost) and a browser with camera support. Use a USB scanner or type the code.');
         return;
       }
@@ -102,10 +113,16 @@ export function CameraScanner({ open, onClose, onDetected }: {
         const formats = wanted.filter((f) => supported.includes(f));
         // Use the browser's own reader only if it can read our Code 128 barcode; otherwise ZXing.
         if (Native && formats.includes('code_128')) {
-          stream = await navigator.mediaDevices.getUserMedia(constraints);
-          if (stopped || !video.current) return;
+          const media = await navigator.mediaDevices.getUserMedia(constraints);
+          if (stopped || !video.current) {
+            media.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          stream = media;
           video.current.srcObject = stream;
           await video.current.play();
+          if (stopped) return;
+          setStarting(false);
           const detector = new Native({ formats });
           const tick = async () => {
             if (stopped || !video.current) return;
@@ -125,12 +142,19 @@ export function CameraScanner({ open, onClose, onDetected }: {
             [DecodeHintType.TRY_HARDER, true],
           ]);
           const reader = new BrowserMultiFormatReader(hints as never, { delayBetweenScanAttempts: 150 });
-          zxingControls = await reader.decodeFromConstraints(constraints, video.current, (result) => {
+          const controls = await reader.decodeFromConstraints(constraints, video.current, (result) => {
             if (result) done(result.getText());
           });
+          if (stopped) {
+            controls.stop();
+            return;
+          }
+          zxingControls = controls;
+          setStarting(false);
         }
       } catch (e) {
-        setError(`Could not start the camera: ${(e as Error).message}. Check the browser's camera permission.`);
+        setStarting(false);
+        setError(`Could not start the camera: ${(e as Error).message}. Allow camera access in Android Settings or enter the code manually.`);
       }
     })();
 
@@ -140,16 +164,23 @@ export function CameraScanner({ open, onClose, onDetected }: {
       zxingControls?.stop();
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [open]);
+  }, [open, attempt]);
 
   return (
     <Modal open={open} onClose={onClose} title="Scan with camera">
       {error ? (
-        <p role="alert" className="text-sm text-red-700">{error}</p>
+        <div className="space-y-3">
+          <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setAttempt((a) => a + 1)}>Retry camera</Button>
+            <Button variant="secondary" onClick={onClose}>Enter code manually</Button>
+          </div>
+        </div>
       ) : (
         <div className="space-y-2">
+          {starting && <Loading label="Starting camera…" />}
           <video ref={video} className="aspect-video w-full rounded-md bg-black object-cover" muted playsInline />
-          <p className="text-xs text-slate-500">Point the camera at the QR code or the barcode. For the barcode, hold the phone level so the bars fill most of the picture, about 10–15 cm away.</p>
+          <p className="text-xs text-slate-500">Point the camera at the QR code or barcode. Hold steady 10–15 cm away with good lighting.</p>
         </div>
       )}
       <div className="mt-4 flex justify-end"><Button variant="secondary" onClick={onClose}>Close</Button></div>

@@ -1,0 +1,157 @@
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderWithProviders } from '@/test/utils';
+import type { User } from '@/lib/types';
+import {
+  MobileBackBar,
+  MobileBottomBar,
+  handleAndroidBackPress,
+  isAndroidApp,
+  isNativeApp,
+  parseInAppPath,
+  shouldAutoFocusInput,
+} from './index';
+
+let mockPathname = '/scan';
+const mockBack = vi.fn();
+const mockPush = vi.fn();
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => mockPathname,
+  useRouter: () => ({ back: mockBack, push: mockPush }),
+}));
+
+beforeEach(() => {
+  mockPathname = '/scan';
+  mockBack.mockReset();
+  mockPush.mockReset();
+});
+
+const makeUser = (role: User['role'], role_display: string = role): User => ({
+  id: 1,
+  username: `user_${role.toLowerCase()}`,
+  email: 'u@example.com',
+  first_name: 'Test',
+  last_name: 'User',
+  display_name: 'Test User',
+  role,
+  role_display,
+  department: 'MIX',
+  phone: '',
+  is_active: true,
+  date_joined: '2026-01-01T00:00:00Z',
+  last_login: null,
+});
+
+describe('Mobile runtime detection', () => {
+  it('reports web / non-native defaults in jsdom browser environment', () => {
+    expect(isNativeApp()).toBe(false);
+    expect(isAndroidApp()).toBe(false);
+  });
+
+  it('disables automatic keyboard focus on phone viewports and enables it on desktop', () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    expect(shouldAutoFocusInput()).toBe(false);
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    expect(shouldAutoFocusInput()).toBe(true);
+    Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+  });
+});
+
+describe('Deep-link parser', () => {
+  it('accepts safe scan and entity paths from https and trackable:// links', () => {
+    expect(parseInAppPath('https://trackable.example.com/scan/tok_123?src=qr')).toBe('/scan/tok_123?src=qr');
+    expect(parseInAppPath('trackable://scan/tok_123')).toBe('/scan/tok_123');
+    expect(parseInAppPath('https://trackable.example.com/packages/pkg-1')).toBe('/packages/pkg-1');
+  });
+
+  it('rejects unsupported schemes and open redirects', () => {
+    expect(parseInAppPath('javascript:alert(1)')).toBeNull();
+    expect(parseInAppPath('https://evil.example//phish')).toBeNull();
+    expect(parseInAppPath('https://trackable.example.com/unknown/route')).toBeNull();
+  });
+});
+
+describe('Android hardware back handler', () => {
+  it('closes an open dialog before navigating back or exiting', () => {
+    const dlg = document.createElement('div');
+    dlg.setAttribute('role', 'dialog');
+    document.body.appendChild(dlg);
+    const escSpy = vi.fn();
+    document.addEventListener('keydown', escSpy);
+    const exitApp = vi.fn();
+
+    const result = handleAndroidBackPress(true, exitApp);
+    expect(result).toBe('closed-dialog');
+    expect(escSpy).toHaveBeenCalledTimes(1);
+    expect(escSpy.mock.calls[0][0].key).toBe('Escape');
+    expect(exitApp).not.toHaveBeenCalled();
+
+    document.removeEventListener('keydown', escSpy);
+    dlg.remove();
+  });
+
+  it('closes an open navigation drawer backdrop when no dialog is open', () => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'fixed inset-0 z-30';
+    const clickSpy = vi.fn();
+    backdrop.addEventListener('click', clickSpy);
+    document.body.appendChild(backdrop);
+
+    const result = handleAndroidBackPress(true, vi.fn());
+    expect(result).toBe('closed-drawer');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    backdrop.remove();
+  });
+
+  it('steps back in history when canGoBack is true, or exits otherwise', () => {
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const origLength = window.history.length;
+    Object.defineProperty(window.history, 'length', { value: 3, configurable: true });
+    expect(handleAndroidBackPress(true, vi.fn())).toBe('navigated-back');
+    expect(backSpy).toHaveBeenCalledTimes(1);
+
+    const exitApp = vi.fn();
+    expect(handleAndroidBackPress(false, exitApp)).toBe('exit-app');
+    expect(exitApp).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(window.history, 'length', { value: origLength, configurable: true });
+    backSpy.mockRestore();
+  });
+});
+
+describe('Mobile navigation components', () => {
+  it('renders Scan, Home, Tasks, More and opens role-scoped More modules sheet', async () => {
+    const onLogout = vi.fn();
+    renderWithProviders(<MobileBottomBar user={makeUser('WAREHOUSE', 'Warehouse')} unreadCount={2} onLogout={onLogout} />);
+
+    expect(screen.getByRole('link', { name: 'Scan' })).toHaveAttribute('href', '/scan');
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/stock');
+    expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute('href', '/tasks');
+
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Stock' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows MobileBackBar only on detail routes and respects canScan', () => {
+    mockPathname = '/stock';
+    const { rerender } = renderWithProviders(<MobileBackBar landingHref="/stock" />);
+    expect(screen.queryByRole('button', { name: /Back/ })).not.toBeInTheDocument();
+
+    mockPathname = '/packages/pkg-uuid';
+    rerender(<MobileBackBar landingHref="/stock" />);
+    expect(screen.getByRole('button', { name: /Back/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Scan another/ })).toHaveAttribute('href', '/scan');
+
+    rerender(<MobileBackBar landingHref="/requests" canScan={false} />);
+    expect(screen.getByRole('button', { name: /Back/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Scan another/ })).not.toBeInTheDocument();
+  });
+});

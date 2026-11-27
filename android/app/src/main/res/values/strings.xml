@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Trackable</string>
+    <string name="title_activity_main">Trackable</string>
+    <string name="package_name">com.diracai.trackable</string>
+    <string name="custom_url_scheme">com.diracai.trackable</string>
+</resources>
