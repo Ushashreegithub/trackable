@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -153,5 +156,60 @@ describe('Mobile navigation components', () => {
     rerender(<MobileBackBar landingHref="/requests" canScan={false} />);
     expect(screen.getByRole('button', { name: /Back/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Scan another/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Offline recovery screen (mobile-web/error.html)', () => {
+  function mountErrorHtml() {
+    const html = readFileSync(path.resolve(process.cwd(), 'mobile-web/error.html'), 'utf8');
+    const bodyMatch = /<body>([\s\S]*?)<script>([\s\S]*?)<\/script>[\s\S]*?<\/body>/i.exec(html);
+    expect(bodyMatch).not.toBeNull();
+    document.body.innerHTML = bodyMatch![1];
+    vm.runInThisContext(bodyMatch![2]);
+    return {
+      btn: document.getElementById('retry-btn') as HTMLButtonElement,
+      status: document.getElementById('retry-status') as HTMLElement,
+    };
+  }
+
+  it('calls native TrackableOfflineBridge.reconnect without reloading error.html and locks rapid double-clicks', () => {
+    const reconnect = vi.fn();
+    const reloadSpy = vi.fn();
+    Object.defineProperty(window, 'location', {
+      value: { ...window.location, reload: reloadSpy },
+      configurable: true,
+    });
+    (window as unknown as { TrackableOfflineBridge?: { reconnect: () => void } }).TrackableOfflineBridge = { reconnect };
+
+    const { btn, status } = mountErrorHtml();
+    expect(btn.disabled).toBe(false);
+
+    btn.click();
+    btn.click();
+
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    expect(reconnect).toHaveBeenCalledWith();
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(btn.disabled).toBe(true);
+    expect(btn.textContent).toBe('Reconnecting…');
+    expect(status.textContent).toMatch(/Checking connection/i);
+
+    const retryCb = (window as unknown as { __trackableRetryResult?: (ok: boolean, msg?: string) => void }).__trackableRetryResult;
+    retryCb?.(false, 'Server is still unreachable.');
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe('Retry Connection');
+    expect(status.textContent).toBe('Server is still unreachable.');
+
+    delete (window as unknown as { TrackableOfflineBridge?: unknown }).TrackableOfflineBridge;
+    document.body.innerHTML = '';
+  });
+
+  it('shows clear guidance when native reconnect bridge is unavailable without reloading', () => {
+    delete (window as unknown as { TrackableOfflineBridge?: unknown }).TrackableOfflineBridge;
+    const { btn, status } = mountErrorHtml();
+    btn.click();
+    expect(btn.disabled).toBe(false);
+    expect(status.textContent).toMatch(/Close and reopen Trackable/i);
+    document.body.innerHTML = '';
   });
 });

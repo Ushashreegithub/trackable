@@ -37,8 +37,18 @@
         line-height: 1.5;
         color: #cbd5e1;
       }
+      .status {
+        min-height: 1.25rem;
+        margin: 0 0 14px;
+        font-size: 0.85rem;
+        color: #fbbf24;
+      }
+      .status[data-state='info'] {
+        color: #38bdf8;
+      }
       button {
         width: 100%;
+        min-height: 48px;
         border: 0;
         border-radius: 10px;
         padding: 12px 16px;
@@ -48,8 +58,12 @@
         background: linear-gradient(90deg, #4f46e5, #0ea5e9);
         cursor: pointer;
       }
-      button:active {
+      button:active:not(:disabled) {
         opacity: 0.9;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: wait;
       }
     </style>
   </head>
@@ -73,7 +87,67 @@
         Trackable could not connect to the server. Live warehouse and QC operations require network connectivity to
         keep stock and quality statuses accurate.
       </p>
-      <button type="button" onclick="window.location.reload()">Retry Connection</button>
+      <p id="retry-status" class="status" role="status" aria-live="polite"></p>
+      <button id="retry-btn" type="button">Retry Connection</button>
     </main>
+    <script>
+      (function () {
+        var btn = document.getElementById('retry-btn');
+        var status = document.getElementById('retry-status');
+        var retrying = false;
+        var guardTimer = null;
+
+        function setBusy(busy, message, tone) {
+          retrying = busy;
+          if (btn) {
+            btn.disabled = busy;
+            btn.textContent = busy ? 'Reconnecting…' : 'Retry Connection';
+          }
+          if (status) {
+            status.textContent = message || '';
+            if (tone) status.setAttribute('data-state', tone);
+            else status.removeAttribute('data-state');
+          }
+        }
+
+        window.__trackableRetryResult = function (ok, message) {
+          if (guardTimer) {
+            clearTimeout(guardTimer);
+            guardTimer = null;
+          }
+          if (!ok) {
+            setBusy(false, message || 'Server is still unreachable. Check your connection and try again.');
+          }
+        };
+
+        function attemptReconnect() {
+          if (retrying) return;
+          var bridge = window.TrackableOfflineBridge;
+          if (!bridge || typeof bridge.reconnect !== 'function') {
+            setBusy(false, 'Reconnect bridge unavailable here. Close and reopen Trackable once online.');
+            return;
+          }
+          setBusy(true, 'Checking connection to Trackable server…', 'info');
+          guardTimer = setTimeout(function () {
+            if (retrying) {
+              setBusy(false, 'Connection check timed out. Check your Wi-Fi or mobile data and try again.');
+            }
+          }, 12000);
+          try {
+            bridge.reconnect();
+          } catch (_err) {
+            if (guardTimer) {
+              clearTimeout(guardTimer);
+              guardTimer = null;
+            }
+            setBusy(false, 'Could not start reconnect. Please try again.');
+          }
+        }
+
+        if (btn) {
+          btn.addEventListener('click', attemptReconnect);
+        }
+      })();
+    </script>
   </body>
 </html>
