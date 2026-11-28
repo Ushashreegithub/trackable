@@ -1,16 +1,23 @@
 import { isAndroidApp } from './platform';
 
-export type BackPressResult = 'closed-dialog' | 'closed-drawer' | 'navigated-back' | 'exit-app';
+export type BackPressResult = 'closed-dropdown' | 'closed-dialog' | 'closed-drawer' | 'navigated-back' | 'exit-app';
+export const CLOSE_SELECT_EVENT = 'trackable:close-select';
 
 /**
  * Pure DOM/history handler for Android hardware back presses:
- * 1) Dismiss innermost open modal dialog (`[role="dialog"]`) via Escape (matches `Dialog.tsx`).
- * 2) Dismiss open AppShell mobile navigation drawer backdrop if visible.
- * 3) Step back in WebView history when possible.
- * 4) Otherwise delegate to `exitApp()`.
+ * 1) Dismiss any open SearchableSelect dropdown before closing modals or navigating away.
+ * 2) Dismiss innermost open modal dialog (`[role="dialog"]`) via Escape (matches `Dialog.tsx`).
+ * 3) Dismiss open AppShell mobile navigation drawer backdrop if visible.
+ * 4) Step back in WebView history when possible.
+ * 5) Otherwise delegate to `exitApp()`.
  */
 export function handleAndroidBackPress(canGoBack: boolean, exitApp: () => void): BackPressResult {
   if (typeof document !== 'undefined') {
+    const dismissEvent = new CustomEvent(CLOSE_SELECT_EVENT, { cancelable: true });
+    document.dispatchEvent(dismissEvent);
+    if (dismissEvent.defaultPrevented) {
+      return 'closed-dropdown';
+    }
     if (document.querySelector('[role="dialog"]')) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       return 'closed-dialog';

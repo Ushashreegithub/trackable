@@ -6,6 +6,7 @@
  * Keyboard: ↓ / ↑ move, Enter picks, Escape closes; mouse and touch work as usual.
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { CLOSE_SELECT_EVENT } from '@/mobile/back-button';
 import { cx } from './ui';
 import { inputCls, type Option } from './forms';
 
@@ -31,6 +32,8 @@ export function SearchableSelect({ label, value, onChange, options, required, er
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const openRef = useRef(false);
+  openRef.current = open;
   const selected = options.find((o) => String(o.value) === String(value));
 
   const filtered = useMemo(() => {
@@ -46,6 +49,18 @@ export function SearchableSelect({ label, value, onChange, options, required, er
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [active]);
+  useEffect(() => {
+    if (!open) return;
+    const onBackDismiss = (e: Event) => {
+      if (!openRef.current) return;
+      openRef.current = false;
+      e.preventDefault();
+      setOpen(false);
+      setQuery('');
+    };
+    document.addEventListener(CLOSE_SELECT_EVENT, onBackDismiss);
+    return () => document.removeEventListener(CLOSE_SELECT_EVENT, onBackDismiss);
+  }, [open]);
 
   const choose = (o: SearchOption) => {
     onChange(String(o.value));

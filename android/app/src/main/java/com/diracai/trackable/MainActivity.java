@@ -1,5 +1,9 @@
 package com.diracai.trackable;
 
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -14,6 +18,7 @@ public class MainActivity extends BridgeActivity {
 
     private TrackableWebViewClient trackableWebViewClient;
     private final AtomicBoolean reconnecting = new AtomicBoolean(false);
+    private final AtomicBoolean openingSettings = new AtomicBoolean(false);
 
     @Override
     protected void load() {
@@ -22,7 +27,14 @@ public class MainActivity extends BridgeActivity {
             this.trackableWebViewClient = new TrackableWebViewClient(this.bridge);
             this.bridge.setWebViewClient(this.trackableWebViewClient);
             this.bridge.getWebView().addJavascriptInterface(new OfflineRecoveryBridge(this.bridge), "TrackableOfflineBridge");
+            this.bridge.getWebView().addJavascriptInterface(new AppSettingsBridge(this.bridge), "TrackablePermissionBridge");
         }
+    }
+
+    @Override
+    public void onResume() {
+        openingSettings.set(false);
+        super.onResume();
     }
 
     @Override
@@ -132,5 +144,57 @@ public class MainActivity extends BridgeActivity {
             "window.__trackableRetryResult && window.__trackableRetryResult(false, '" + safe + "');",
             null
         );
+    }
+
+    /**
+     * Native-controlled permission recovery bridge.
+     * Accepts zero parameters from JavaScript, validates the bridge context and trusted app origin,
+     * and opens only Android's App Info settings screen for this application package.
+     */
+    private final class AppSettingsBridge {
+
+        private final Bridge capBridge;
+
+        AppSettingsBridge(Bridge capBridge) {
+            this.capBridge = capBridge;
+        }
+
+        @JavascriptInterface
+        public void openAppSettings() {
+            if (!openingSettings.compareAndSet(false, true)) {
+                return;
+            }
+            if (capBridge == null || capBridge.getWebView() == null) {
+                openingSettings.set(false);
+                return;
+            }
+            WebView webView = capBridge.getWebView();
+            webView.post(() -> {
+                try {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    String currentUrl = webView.getUrl();
+                    String serverUrl = capBridge.getServerUrl();
+                    String errorUrl = capBridge.getErrorUrl();
+                    boolean allowDevHttp = capBridge.getConfig().isWebContentsDebuggingEnabled();
+                    if (
+                        !OfflineRecoveryPolicy.isValidServerUrl(serverUrl, allowDevHttp) ||
+                        OfflineRecoveryPolicy.isErrorPageUrl(currentUrl, errorUrl) ||
+                        !OfflineRecoveryPolicy.isSameOrigin(currentUrl, serverUrl)
+                    ) {
+                        return;
+                    }
+                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    intent.setData(Uri.fromParts("package", getPackageName(), null));
+                    intent.addCategory(Intent.CATEGORY_DEFAULT);
+                    startActivity(intent);
+                } catch (ActivityNotFoundException ignored) {
+                    // Device has no Settings activity capable of handling App Info.
+                } finally {
+                    webView.postDelayed(() -> openingSettings.set(false), 750);
+                }
+            });
+        }
     }
 }

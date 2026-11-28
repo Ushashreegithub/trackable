@@ -5,7 +5,7 @@ import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Modal } from '@/components/Dialog';
-import { CameraScanner } from '@/components/Scanner';
+import { CameraScanner, ScanBox } from '@/components/Scanner';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { ToastProvider } from '@/components/Toast';
 import { renderWithProviders } from '@/test/utils';
@@ -13,6 +13,7 @@ import type { User } from '@/lib/types';
 import {
   MobileBackBar,
   MobileBottomBar,
+  classifyCameraError,
   handleAndroidBackPress,
   isAndroidApp,
   isNativeApp,
@@ -334,5 +335,322 @@ describe('Phase 4.2 Android UI & keyboard compatibility safeguards', () => {
     const listbox = screen.getByRole('listbox');
     expect(listbox).toHaveClass('max-h-48');
     expect(listbox).toHaveClass('sm:max-h-60');
+  });
+});
+
+describe('Phase 4.3A P1-1 & P1-2: Camera lifecycle, visibility recovery & permission handling', () => {
+  function setupCameraMocks(getUserMediaImpl: () => Promise<MediaStream>) {
+    const origMediaDevices = navigator.mediaDevices;
+    const origBarcodeDetector = (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+    const origVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    const getUserMedia = vi.fn(getUserMediaImpl);
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia },
+      configurable: true,
+    });
+    (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector = class {
+      static getSupportedFormats = async () => ['code_128'];
+      detect = async () => [];
+    };
+
+    const setVisibility = (state: 'visible' | 'hidden') => {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    return {
+      getUserMedia,
+      setVisibility,
+      restore: () => {
+        playSpy.mockRestore();
+        pauseSpy.mockRestore();
+        Object.defineProperty(navigator, 'mediaDevices', { value: origMediaDevices, configurable: true });
+        (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector = origBarcodeDetector;
+        if (origVisibility) {
+          Object.defineProperty(document, 'visibilityState', origVisibility);
+        } else {
+          delete (document as unknown as { visibilityState?: unknown }).visibilityState;
+        }
+        delete (window as unknown as { TrackablePermissionBridge?: unknown }).TrackablePermissionBridge;
+      },
+    };
+  }
+
+  it('stops active tracks and detaches video.srcObject on background, restarts on visible resume without duplicates, and ignores closed modals', async () => {
+    const activeTracks = new Set<{ stop: () => void }>();
+    const mocks = setupCameraMocks(async () => {
+      const track = {
+        stop: vi.fn(() => {
+          activeTracks.delete(track);
+        }),
+      };
+      activeTracks.add(track);
+      return { getTracks: () => [track] } as unknown as MediaStream;
+    });
+
+    try {
+      let ui: ReturnType<typeof renderWithProviders>;
+      await act(async () => {
+        ui = renderWithProviders(<CameraScanner open onDetected={vi.fn()} onClose={vi.fn()} />);
+      });
+
+      expect(mocks.getUserMedia).toHaveBeenCalledTimes(1);
+      expect(activeTracks.size).toBe(1);
+      const videoEl = document.querySelector('video')!;
+      expect(videoEl.srcObject).not.toBeNull();
+
+      // Background app -> stops stream immediately and clears srcObject
+      await act(async () => {
+        mocks.setVisibility('hidden');
+      });
+      expect(activeTracks.size).toBe(0);
+      expect(videoEl.srcObject).toBeNull();
+
+      // Resume -> starts exactly one fresh session
+      await act(async () => {
+        mocks.setVisibility('visible');
+      });
+      expect(mocks.getUserMedia).toHaveBeenCalledTimes(2);
+      expect(activeTracks.size).toBe(1);
+
+      // Repeated background/resume cycles never leak or double-allocate streams
+      await act(async () => {
+        mocks.setVisibility('hidden');
+      });
+      expect(activeTracks.size).toBe(0);
+      await act(async () => {
+        mocks.setVisibility('visible');
+      });
+      expect(activeTracks.size).toBe(1);
+      expect(mocks.getUserMedia).toHaveBeenCalledTimes(3);
+
+      // Close modal -> transitions from hidden to visible do NOT restart camera
+      await act(async () => {
+        ui!.rerender(<CameraScanner open={false} onDetected={vi.fn()} onClose={vi.fn()} />);
+      });
+      expect(activeTracks.size).toBe(0);
+
+      await act(async () => {
+        mocks.setVisibility('hidden');
+      });
+      await act(async () => {
+        mocks.setVisibility('visible');
+      });
+      expect(mocks.getUserMedia).toHaveBeenCalledTimes(3);
+      ui!.unmount();
+    } finally {
+      mocks.restore();
+    }
+  });
+
+  it('ignores late camera rejection errors after the scanner modal is closed', async () => {
+    let rejectGUM!: (err: Error) => void;
+    const mocks = setupCameraMocks(
+      () =>
+        new Promise<MediaStream>((_res, rej) => {
+          rejectGUM = rej;
+        }),
+    );
+
+    try {
+      let ui: ReturnType<typeof renderWithProviders>;
+      await act(async () => {
+        ui = renderWithProviders(<CameraScanner open onDetected={vi.fn()} onClose={vi.fn()} />);
+      });
+
+      await act(async () => {
+        ui!.rerender(<CameraScanner open={false} onDetected={vi.fn()} onClose={vi.fn()} />);
+      });
+
+      // Late rejection settles after cleanup -> must not populate stale error when reopened
+      await act(async () => {
+        rejectGUM(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));
+      });
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      ui!.unmount();
+    } finally {
+      mocks.restore();
+    }
+  });
+
+  it('distinguishes permission denials from hardware errors, scopes Settings button cleanly, keeps manual input usable, and recovers on return', async () => {
+    const openAppSettings = vi.fn();
+    (window as unknown as { TrackablePermissionBridge?: { openAppSettings: () => void } }).TrackablePermissionBridge = {
+      openAppSettings,
+    };
+
+    let mode: 'deny' | 'busy' | 'unavailable' | 'allow' = 'deny';
+    const mocks = setupCameraMocks(async () => {
+      if (mode === 'deny') {
+        throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+      }
+      if (mode === 'busy') {
+        throw Object.assign(new Error('Could not start video source'), { name: 'NotReadableError' });
+      }
+      if (mode === 'unavailable') {
+        throw Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' });
+      }
+      return { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream;
+    });
+
+    const onScan = vi.fn();
+    try {
+      const ui = renderWithProviders(<ScanBox onScan={onScan} />);
+
+      // Manual input stays usable regardless of camera permissions
+      await userEvent.type(screen.getByLabelText('Scan or type a code'), 'PKG-9001{Enter}');
+      expect(onScan).toHaveBeenCalledWith('PKG-9001');
+
+      await act(async () => {
+        await userEvent.click(screen.getByRole('button', { name: 'Scan with camera' }));
+      });
+
+      expect(screen.getByRole('alert')).toHaveTextContent(/Android App Settings/i);
+      const settingsBtn = screen.getByRole('button', { name: 'Open App Settings' });
+      expect(openAppSettings).not.toHaveBeenCalled();
+
+      await userEvent.click(settingsBtn);
+      expect(openAppSettings).toHaveBeenCalledTimes(1);
+
+      // Returning from Android Settings after enabling permission recovers scanning automatically
+      mode = 'allow';
+      await act(async () => {
+        mocks.setVisibility('hidden');
+      });
+      await act(async () => {
+        mocks.setVisibility('visible');
+      });
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(document.querySelector('video')?.srcObject).not.toBeNull();
+
+      // Hardware errors show dedicated guidance WITHOUT Open App Settings
+      mode = 'busy';
+      await act(async () => {
+        mocks.setVisibility('hidden');
+      });
+      await act(async () => {
+        mocks.setVisibility('visible');
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(/busy or could not start/i);
+      expect(screen.queryByRole('button', { name: 'Open App Settings' })).not.toBeInTheDocument();
+
+      expect(classifyCameraError(Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' }), true)).toEqual({
+        kind: 'unavailable',
+        showSettingsAction: false,
+        message: expect.stringMatching(/No compatible camera/i),
+      });
+
+      // Web browsers without native bridge never show Open App Settings even for permission denial
+      expect(classifyCameraError(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }), false)).toEqual({
+        kind: 'permission',
+        showSettingsAction: false,
+        message: expect.stringMatching(/browser or device settings/i),
+      });
+      ui.unmount();
+    } finally {
+      mocks.restore();
+    }
+  });
+});
+
+describe('Phase 4.3A P1-3: Android back dismisses SearchableSelect before Modal or navigation', () => {
+  it('closes an open SearchableSelect inside a Modal on first Back press and closes the Modal on the second Back press', async () => {
+    const onCloseModal = vi.fn();
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const exitApp = vi.fn();
+
+    renderWithProviders(
+      <Modal open onClose={onCloseModal} title="Move package">
+        <SearchableSelect
+          label="Location"
+          options={[
+            { value: '1', label: 'Rack A' },
+            { value: '2', label: 'Rack B' },
+          ]}
+          value=""
+          onChange={vi.fn()}
+        />
+      </Modal>,
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    act(() => {
+      expect(handleAndroidBackPress(true, exitApp)).toBe('closed-dropdown');
+    });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(onCloseModal).not.toHaveBeenCalled();
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(exitApp).not.toHaveBeenCalled();
+
+    act(() => {
+      expect(handleAndroidBackPress(true, exitApp)).toBe('closed-dialog');
+    });
+    expect(onCloseModal).toHaveBeenCalledTimes(1);
+    expect(backSpy).not.toHaveBeenCalled();
+    backSpy.mockRestore();
+  });
+
+  it('closes an open SearchableSelect on a non-modal form without navigating back, and preserves Escape & selection', async () => {
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const onChange = vi.fn();
+    const exitApp = vi.fn();
+
+    renderWithProviders(
+      <div>
+        <SearchableSelect
+          label="Supplier"
+          options={[
+            { value: 's1', label: 'Calderys Refractories' },
+            { value: 's2', label: 'Bauxite Corp' },
+          ]}
+          value=""
+          onChange={onChange}
+        />
+        <SearchableSelect
+          label="Material"
+          options={[{ value: 'm1', label: 'Alumina 90' }]}
+          value=""
+          onChange={vi.fn()}
+        />
+      </div>,
+    );
+
+    const supplierBox = screen.getByRole('combobox', { name: 'Supplier' });
+    await userEvent.click(supplierBox);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+    act(() => {
+      expect(handleAndroidBackPress(true, exitApp)).toBe('closed-dropdown');
+    });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Keyboard Escape still works & Enter selection still works
+    await userEvent.click(supplierBox);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    await userEvent.click(supplierBox);
+    await userEvent.click(screen.getByRole('option', { name: 'Calderys Refractories' }));
+    expect(onChange).toHaveBeenCalledWith('s1');
+
+    // With no dropdown or dialog open, Back steps back in history cleanly
+    const origLength = window.history.length;
+    Object.defineProperty(window.history, 'length', { value: 3, configurable: true });
+    expect(handleAndroidBackPress(true, exitApp)).toBe('navigated-back');
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    Object.defineProperty(window.history, 'length', { value: origLength, configurable: true });
+    backSpy.mockRestore();
   });
 });
