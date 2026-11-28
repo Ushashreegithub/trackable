@@ -27,10 +27,22 @@ function resolveServer(): CapacitorConfig['server'] {
         `CAPACITOR_PROD_SERVER_URL must use https:// in production builds (received "${prodServerUrl}").`,
       );
     }
+    const host = parsed.hostname.toLowerCase();
     const localHosts = new Set(['localhost', '127.0.0.1', '0.0.0.0', '10.0.2.2', '::1']);
-    if (localHosts.has(parsed.hostname.toLowerCase())) {
+    if (localHosts.has(host)) {
       throw new Error(
         `CAPACITOR_PROD_SERVER_URL cannot point to a local address in production builds (received "${parsed.hostname}").`,
+      );
+    }
+    const placeholderHosts = new Set(['example.com', 'example.org', 'example.net', 'your-domain.com']);
+    if (
+      placeholderHosts.has(host) ||
+      host.endsWith('.example.com') ||
+      host.endsWith('.example') ||
+      host.includes('your-domain')
+    ) {
+      throw new Error(
+        `CAPACITOR_PROD_SERVER_URL cannot use a placeholder domain in production builds (received "${parsed.hostname}").`,
       );
     }
     return {

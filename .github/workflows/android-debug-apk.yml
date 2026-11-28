@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       server_url:
-        description: 'Optional HTTPS Trackable frontend URL (leave empty to use repo variable or fallback shell)'
+        description: 'HTTPS URL of the deployed Trackable frontend (falls back to CAPACITOR_PROD_SERVER_URL variable/secret)'
         required: false
         type: string
 
@@ -38,24 +38,61 @@ jobs:
 
       - run: npm ci
 
-      - name: Sync Capacitor Android project (HTTPS production config when URL provided)
+      - name: Validate and sync Capacitor Android project with production HTTPS URL
         env:
           CAPACITOR_ENV: production
-          CAPACITOR_PROD_SERVER_URL: ${{ github.event.inputs.server_url || vars.CAPACITOR_PROD_SERVER_URL || '' }}
+          CAPACITOR_PROD_SERVER_URL: ${{ github.event.inputs.server_url || vars.CAPACITOR_PROD_SERVER_URL || vars.CAPACITOR_SERVER_URL || secrets.CAPACITOR_PROD_SERVER_URL || '' }}
         run: |
-          if [ -z "$CAPACITOR_PROD_SERVER_URL" ]; then
-            echo "::warning::CAPACITOR_PROD_SERVER_URL is not set; APK will load the local setup notice until an https:// URL is provided."
-          elif [[ "$CAPACITOR_PROD_SERVER_URL" != https://* ]] || [[ "$CAPACITOR_PROD_SERVER_URL" =~ ^https://(localhost|127\.0\.0\.1|0\.0\.0\.0|10\.0\.2\.2)(:|/|$) ]]; then
-            echo "::error::CAPACITOR_PROD_SERVER_URL must be a non-local https:// URL."
+          URL_CLEAN="$(printf '%s' "$CAPACITOR_PROD_SERVER_URL" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s:/*$::')"
+          if [ -z "$URL_CLEAN" ]; then
+            echo "::error::No production server URL configured. Set repository variable CAPACITOR_PROD_SERVER_URL (https://...) or supply inputs.server_url when dispatching."
             exit 1
           fi
+          export CAPACITOR_PROD_SERVER_URL="$URL_CLEAN"
+          node -e '
+            const raw = process.env.CAPACITOR_PROD_SERVER_URL || "";
+            let u;
+            try { u = new URL(raw); } catch {
+              console.error("::error::CAPACITOR_PROD_SERVER_URL is not a valid URL.");
+              process.exit(1);
+            }
+            const host = u.hostname.toLowerCase();
+            if (u.protocol !== "https:") {
+              console.error("::error::CAPACITOR_PROD_SERVER_URL must use https://.");
+              process.exit(1);
+            }
+            const badLocal = new Set(["localhost", "127.0.0.1", "0.0.0.0", "10.0.2.2", "::1"]);
+            const badPlaceholder = new Set(["example.com", "example.org", "example.net", "your-domain.com"]);
+            if (badLocal.has(host) || badPlaceholder.has(host) || host.endsWith(".example.com") || host.endsWith(".example") || host.includes("your-domain")) {
+              console.error("::error::CAPACITOR_PROD_SERVER_URL cannot use localhost or placeholder domains.");
+              process.exit(1);
+            }
+          '
           npx cap sync android
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("android/app/src/main/assets/capacitor.config.json", "utf8"));
+            const expected = process.env.CAPACITOR_PROD_SERVER_URL;
+            if (!cfg.server || cfg.server.url !== expected || cfg.server.cleartext !== false || cfg.server.androidScheme !== "https") {
+              console.error("::error::Generated android/app/src/main/assets/capacitor.config.json did not embed the expected HTTPS server.url.");
+              process.exit(1);
+            }
+            console.log("Verified Android Capacitor config server.url is embedded cleanly (cleartext=false, androidScheme=https).");
+          '
 
-      - name: Build Android Debug APK
+      - name: Verify embedded Android config and build Debug APK
         run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("android/app/src/main/assets/capacitor.config.json", "utf8"));
+            if (!cfg.server || typeof cfg.server.url !== "string" || !cfg.server.url.startsWith("https://")) {
+              console.error("::error::Refusing to build APK without https:// server.url in capacitor.config.json.");
+              process.exit(1);
+            }
+          '
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew clean assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
