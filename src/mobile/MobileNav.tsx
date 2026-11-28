@@ -8,6 +8,7 @@ import { Modal } from '@/components/Dialog';
 import { cx } from '@/components/ui';
 import { LANDING, navSections } from '@/lib/roles';
 import type { User } from '@/lib/types';
+import { useKeyboardOpen } from './keyboard';
 
 function isDetailRoute(pathname: string): boolean {
   if (pathname === '/tasks' || pathname === '/notifications' || pathname === '/search') return true;
@@ -52,6 +53,7 @@ export function MobileBottomBar({ user, unreadCount, onLogout }: {
 }) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
+  const keyboardOpen = useKeyboardOpen();
 
   useEffect(() => {
     setMoreOpen(false);
@@ -67,10 +69,11 @@ export function MobileBottomBar({ user, unreadCount, onLogout }: {
 
   return (
     <>
-      <nav
-        aria-label="Mobile navigation"
-        className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.06)] backdrop-blur lg:hidden"
-      >
+      {!keyboardOpen && (
+        <nav
+          aria-label="Mobile navigation"
+          className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(15,23,42,0.06)] backdrop-blur lg:hidden"
+        >
         <div className="mx-auto grid max-w-lg grid-cols-4 items-center gap-1 px-2 py-1.5">
           <Link
             href="/scan"
@@ -127,6 +130,7 @@ export function MobileBottomBar({ user, unreadCount, onLogout }: {
           </button>
         </div>
       </nav>
+      )}
 
       <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title={`${user.display_name} · ${user.role_display}`}>
         <div className="space-y-5">

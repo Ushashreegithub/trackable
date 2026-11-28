@@ -179,7 +179,7 @@ export function CameraScanner({ open, onClose, onDetected }: {
       ) : (
         <div className="space-y-2">
           {starting && <Loading label="Starting camera…" />}
-          <video ref={video} className="aspect-video w-full rounded-md bg-black object-cover" muted playsInline />
+          <video ref={video} className="aspect-video max-h-[52dvh] w-full rounded-md bg-black object-cover" muted playsInline />
           <p className="text-xs text-slate-500">Point the camera at the QR code or barcode. Hold steady 10–15 cm away with good lighting.</p>
         </div>
       )}

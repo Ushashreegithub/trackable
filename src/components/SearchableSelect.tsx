@@ -103,7 +103,7 @@ export function SearchableSelect({ label, value, onChange, options, required, er
             className="absolute right-8 top-1/2 -translate-y-1/2 rounded px-1 text-slate-400 hover:text-slate-700">✕</button>
         )}
         {open && (
-          <ul id={listId} ref={list} role="listbox" className="absolute z-30 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+          <ul id={listId} ref={list} role="listbox" className="absolute z-30 mt-1 max-h-48 sm:max-h-60 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
             {filtered.length === 0 ? (
               <li className="px-3 py-2 text-sm text-slate-500">No matches{query && <> for “{query}”</>}.</li>
             ) : filtered.map((o, i) => (

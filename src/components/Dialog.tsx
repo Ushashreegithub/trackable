@@ -64,7 +64,7 @@ export function Modal({ open, onClose, title, children, wide }: {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`max-h-[92dvh] w-full overflow-y-auto rounded-xl bg-white shadow-xl ${wide ? 'sm:max-w-3xl' : 'sm:max-w-lg'}`}
+        className={`max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-xl bg-white shadow-xl ${wide ? 'sm:max-w-3xl' : 'sm:max-w-lg'}`}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
           <h2 id={titleId} className="text-base font-semibold text-slate-900">{title}</h2>

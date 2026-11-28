@@ -67,29 +67,29 @@ export default function PackagePage({ params }: { params: Promise<{ id: string }
 
         <Card title="Quick tracking summary">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-lg bg-slate-50 p-3">
+            <div className="min-w-0 rounded-lg bg-slate-50 p-3">
               <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Current qty</div>
-              <div className="mt-1 text-base font-bold text-slate-900">{fmtQty(p.current_quantity, p.unit_symbol)}</div>
-              <div className="text-xs text-slate-500">of {fmtQty(p.original_quantity, p.unit_symbol)}</div>
+              <div className="mt-1 break-words text-base font-bold text-slate-900">{fmtQty(p.current_quantity, p.unit_symbol)}</div>
+              <div className="break-words text-xs text-slate-500">of {fmtQty(p.original_quantity, p.unit_symbol)}</div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3">
+            <div className="min-w-0 rounded-lg bg-slate-50 p-3">
               <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Location</div>
-              <div className="mt-1 text-sm font-semibold text-slate-900">{p.location_display ?? 'Unassigned'}</div>
+              <div className="mt-1 break-words text-sm font-semibold text-slate-900">{p.location_display ?? 'Unassigned'}</div>
               {p.location_is_quarantine && <div className="text-xs font-medium text-amber-700">Quarantine</div>}
             </div>
-            <div className="rounded-lg bg-slate-50 p-3">
+            <div className="min-w-0 rounded-lg bg-slate-50 p-3">
               <div className="text-xs font-medium uppercase tracking-wide text-slate-500">QC / lot</div>
-              <div className="mt-1 text-sm font-semibold text-slate-900">{p.qc_status_display}</div>
+              <div className="mt-1 break-words text-sm font-semibold text-slate-900">{p.qc_status_display}</div>
               <div className="truncate font-mono text-xs text-slate-600">{p.batch_number || 'No lot'}</div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3">
+            <div className="min-w-0 rounded-lg bg-slate-50 p-3">
               <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Expiry / retest</div>
-              <div className="mt-1 text-sm font-semibold text-slate-900">{p.expiry_date ? fmtDate(p.expiry_date) : 'No expiry'}</div>
+              <div className="mt-1 break-words text-sm font-semibold text-slate-900">{p.expiry_date ? fmtDate(p.expiry_date) : 'No expiry'}</div>
               {p.retest_date && <div className="text-xs text-slate-600">Retest {fmtDate(p.retest_date)}</div>}
             </div>
           </div>
           {(p.parent_package || p.child_packages.length > 0) && (
-            <div className="mt-3 border-t border-slate-100 pt-2.5 text-sm">
+            <div className="mt-3 min-w-0 break-words border-t border-slate-100 pt-2.5 text-sm">
               {p.parent_package && (
                 <p>Split from <Link className="font-mono text-brand-700 hover:underline" href={`/packages/${p.parent_package}`}>{p.parent_package_code}</Link>{p.split_reason && ` — ${p.split_reason}`}</p>
               )}

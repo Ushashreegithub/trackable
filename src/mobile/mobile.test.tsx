@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Modal } from '@/components/Dialog';
+import { CameraScanner } from '@/components/Scanner';
+import { SearchableSelect } from '@/components/SearchableSelect';
+import { ToastProvider } from '@/components/Toast';
 import { renderWithProviders } from '@/test/utils';
 import type { User } from '@/lib/types';
 import {
@@ -211,5 +215,124 @@ describe('Offline recovery screen (mobile-web/error.html)', () => {
     expect(btn.disabled).toBe(false);
     expect(status.textContent).toMatch(/Close and reopen Trackable/i);
     document.body.innerHTML = '';
+  });
+});
+
+describe('Phase 4.2 Android UI & keyboard compatibility safeguards', () => {
+  it('hides MobileBottomBar when soft keyboard shrinks mobile visualViewport and restores on close or orientation change', async () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    const origVisualViewport = window.visualViewport;
+
+    const vvListeners = new Map<string, Set<EventListener>>();
+    const mockVv = {
+      width: 390,
+      height: 800,
+      addEventListener: (type: string, cb: EventListener) => {
+        if (!vvListeners.has(type)) vvListeners.set(type, new Set());
+        vvListeners.get(type)!.add(cb);
+      },
+      removeEventListener: (type: string, cb: EventListener) => {
+        vvListeners.get(type)?.delete(cb);
+      },
+    };
+    const emitVvResize = () => {
+      vvListeners.get('resize')?.forEach((cb) => cb(new Event('resize')));
+    };
+
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
+
+    try {
+      renderWithProviders(
+        <div>
+          <input aria-label="Lot search" type="text" />
+          <MobileBottomBar user={makeUser('WAREHOUSE', 'Warehouse')} unreadCount={0} onLogout={vi.fn()} />
+        </div>,
+      );
+
+      expect(screen.getByRole('navigation', { name: 'Mobile navigation' })).toBeInTheDocument();
+
+      const input = screen.getByLabelText('Lot search');
+      input.focus();
+      act(() => {
+        mockVv.height = 460;
+        emitVvResize();
+      });
+
+      expect(screen.queryByRole('navigation', { name: 'Mobile navigation' })).not.toBeInTheDocument();
+
+      act(() => {
+        input.blur();
+        mockVv.height = 800;
+        emitVvResize();
+      });
+
+      expect(screen.getByRole('navigation', { name: 'Mobile navigation' })).toBeInTheDocument();
+
+      // Rotating portrait -> landscape resets baseline height so nav stays visible
+      act(() => {
+        Object.defineProperty(window, 'innerWidth', { value: 800, configurable: true });
+        mockVv.width = 800;
+        mockVv.height = 390;
+        emitVvResize();
+      });
+
+      expect(screen.getByRole('navigation', { name: 'Mobile navigation' })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
+      Object.defineProperty(window, 'visualViewport', { value: origVisualViewport, configurable: true });
+    }
+  });
+
+  it('positions ToastProvider above MobileBottomBar on mobile while preserving lg:bottom-4 desktop layout', () => {
+    const { container } = renderWithProviders(
+      <ToastProvider>
+        <span>Content</span>
+      </ToastProvider>,
+    );
+    const region = container.querySelector('[aria-live="polite"]');
+    expect(region).toHaveClass('bottom-20');
+    expect(region).toHaveClass('lg:bottom-4');
+  });
+
+  it('constrains CameraScanner preview height for landscape phones, Dialog overscroll, and SearchableSelect height', async () => {
+    const origMediaDevices = navigator.mediaDevices;
+    const origBarcodeDetector = (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia: vi.fn(() => new Promise(() => undefined)) },
+      configurable: true,
+    });
+    (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector = class {
+      static getSupportedFormats = async () => ['code_128'];
+    };
+
+    let unmountScanner = () => {};
+    try {
+      await act(async () => {
+        unmountScanner = renderWithProviders(<CameraScanner open onDetected={vi.fn()} onClose={vi.fn()} />).unmount;
+      });
+      const videoEl = document.querySelector('video');
+      expect(videoEl).toHaveClass('max-h-[52dvh]');
+    } finally {
+      unmountScanner();
+      Object.defineProperty(navigator, 'mediaDevices', { value: origMediaDevices, configurable: true });
+      (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector = origBarcodeDetector;
+    }
+
+    renderWithProviders(
+      <Modal open onClose={vi.fn()} title="Test Modal">
+        <SearchableSelect label="Material" options={[{ value: '1', label: 'Alumina 90' }]} value="" onChange={vi.fn()} />
+      </Modal>,
+    );
+    expect(screen.getByRole('dialog')).toHaveClass('overscroll-contain');
+
+    await userEvent.click(screen.getByRole('combobox'));
+    const listbox = screen.getByRole('listbox');
+    expect(listbox).toHaveClass('max-h-48');
+    expect(listbox).toHaveClass('sm:max-h-60');
   });
 });

@@ -140,9 +140,9 @@ export function Card({ title, actions, children, className }: {
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
-        {subtitle && <div className="mt-1 text-sm text-slate-500">{subtitle}</div>}
+      <div className="min-w-0 flex-1">
+        <h1 className="break-words text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
+        {subtitle && <div className="mt-1 break-words text-sm text-slate-500">{subtitle}</div>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
@@ -197,9 +197,9 @@ export function DL({ items }: { items: [ReactNode, ReactNode][] }) {
   return (
     <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
       {items.map(([k, v], i) => (
-        <div key={i}>
+        <div key={i} className="min-w-0">
           <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{k}</dt>
-          <dd className="mt-0.5 text-slate-900">{v ?? '—'}</dd>
+          <dd className="mt-0.5 min-w-0 break-words text-slate-900">{v ?? '—'}</dd>
         </div>
       ))}
     </dl>

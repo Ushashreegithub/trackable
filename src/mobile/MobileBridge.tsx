@@ -21,8 +21,8 @@ export function MobileBridge({ onNavigate }: { onNavigate?: (path: string) => vo
     if (isAndroidApp()) {
       void import('@capacitor/status-bar')
         .then(async ({ StatusBar, Style }) => {
-          await StatusBar.setStyle({ style: Style.Dark });
-          await StatusBar.setBackgroundColor({ color: '#0f172a' });
+          await StatusBar.setStyle({ style: Style.Light });
+          await StatusBar.setBackgroundColor({ color: '#f8fafc' });
         })
         .catch(() => undefined);
     }

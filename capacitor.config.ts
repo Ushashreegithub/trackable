@@ -81,8 +81,12 @@ const config: CapacitorConfig = {
       showSpinner: false,
     },
     StatusBar: {
-      style: 'DARK',
-      backgroundColor: '#0f172a',
+      style: 'LIGHT',
+      backgroundColor: '#f8fafc',
+    },
+    SystemBars: {
+      style: 'LIGHT',
+      insetsHandling: 'css',
     },
   },
 };
