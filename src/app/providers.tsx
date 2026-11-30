@@ -1,7 +1,7 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ApiError } from '@/lib/api';
 import { ToastProvider } from '@/components/Toast';
@@ -9,13 +9,14 @@ import { MobileBridge, isNativeApp } from '@/mobile';
 
 function RouterMobileBridge() {
   const router = useRouter();
+  const pathname = usePathname();
   const navigate = useCallback((path: string) => {
     router.push(path);
   }, [router]);
   const backFallback = useCallback(() => {
     router.replace('/');
   }, [router]);
-  return <MobileBridge onNavigate={navigate} onBackFallback={backFallback} />;
+  return <MobileBridge currentRoute={pathname} onNavigate={navigate} onBackFallback={backFallback} />;
 }
 
 export function Providers({ children }: { children: ReactNode }) {

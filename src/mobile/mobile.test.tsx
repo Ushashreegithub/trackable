@@ -20,10 +20,13 @@ import {
   MobileBackBar,
   MobileBottomBar,
   classifyCameraError,
+  getInAppHistory,
   handleAndroidBackPress,
   isAndroidApp,
   isNativeApp,
   parseInAppPath,
+  recordRouteVisit,
+  resetInAppHistory,
   shouldAutoFocusInput,
 } from './index';
 
@@ -61,11 +64,13 @@ beforeEach(() => {
   mockAddAppListener.mockImplementation(async () => ({ remove: vi.fn().mockResolvedValue(undefined) }));
   mockExitApp.mockReset();
   resetAuthRedirectState();
+  resetInAppHistory();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  resetInAppHistory();
 });
 
 const makeUser = (role: User['role'], role_display: string = role): User => ({
@@ -1034,6 +1039,115 @@ describe('Phase 4.3B: Keyboard lifecycle across device rotation', () => {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
       Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
       Object.defineProperty(window, 'visualViewport', { value: origVisualViewport, configurable: true });
+    }
+  });
+});
+
+describe('Phase 4.3B bugfix: Root Dashboard Back exits when no meaningful in-app history exists', () => {
+  it('exits app on Dashboard even when WebView canGoBack and history.length > 1 from / or /login redirects', () => {
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const exitApp = vi.fn();
+    const origLength = window.history.length;
+    const origLocation = window.location;
+
+    Object.defineProperty(window.history, 'length', { value: 3, configurable: true });
+    Object.defineProperty(window, 'location', {
+      value: { ...origLocation, pathname: '/management' },
+      configurable: true,
+    });
+
+    try {
+      // Simulates cold launch: /login -> / -> Dashboard (/management) leaving WebView history.length=3 & canGoBack=true
+      recordRouteVisit('/login');
+      recordRouteVisit('/');
+      recordRouteVisit('/management');
+      expect(getInAppHistory()).toEqual(['/management']);
+
+      expect(handleAndroidBackPress(true, exitApp)).toBe('exit-app');
+      expect(exitApp).toHaveBeenCalledTimes(1);
+      expect(backSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window.history, 'length', { value: origLength, configurable: true });
+      Object.defineProperty(window, 'location', { value: origLocation, configurable: true });
+      backSpy.mockRestore();
+    }
+  });
+
+  it('supports in-app navigation Back back to Dashboard and exits on the final Dashboard Back press', async () => {
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const origLength = window.history.length;
+    const origLocation = window.location;
+    let currentPath = '/';
+
+    Object.defineProperty(window.history, 'length', { value: 4, configurable: true });
+    Object.defineProperty(window, 'location', {
+      value: {
+        ...origLocation,
+        get pathname() {
+          return currentPath;
+        },
+      },
+      configurable: true,
+    });
+
+    const listeners: Record<string, ((data: unknown) => void) | undefined> = {};
+    const nativeSpy = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    mockAddAppListener.mockImplementation(async (eventName: string, cb: (data: unknown) => void) => {
+      listeners[eventName] = cb;
+      return { remove: vi.fn().mockResolvedValue(undefined) };
+    });
+
+    try {
+      mockPathname = '/';
+      const { rerender, unmount } = render(<Providers><div>App</div></Providers>);
+      await waitFor(() => expect(mockAddAppListener).toHaveBeenCalledWith('backButton', expect.any(Function)));
+
+      // Redirect from / -> Dashboard (/stock)
+      currentPath = '/stock';
+      mockPathname = '/stock';
+      rerender(<Providers><div>App</div></Providers>);
+
+      // Navigate in-app: /stock -> /packages/pkg-1 -> /tasks
+      currentPath = '/packages/pkg-1';
+      mockPathname = '/packages/pkg-1';
+      rerender(<Providers><div>App</div></Providers>);
+      currentPath = '/tasks';
+      mockPathname = '/tasks';
+      rerender(<Providers><div>App</div></Providers>);
+      expect(getInAppHistory()).toEqual(['/stock', '/packages/pkg-1', '/tasks']);
+
+      // Back #1: /tasks -> /packages/pkg-1
+      act(() => {
+        listeners.backButton?.({ canGoBack: true });
+      });
+      expect(backSpy).toHaveBeenCalledTimes(1);
+      expect(mockExitApp).not.toHaveBeenCalled();
+
+      // Back #2: /packages/pkg-1 -> /stock (Dashboard)
+      act(() => {
+        listeners.backButton?.({ canGoBack: true });
+      });
+      expect(backSpy).toHaveBeenCalledTimes(2);
+      expect(mockExitApp).not.toHaveBeenCalled();
+
+      // Back #3 on Dashboard (/stock): even with canGoBack=true (due to initial '/'), exits cleanly via App.exitApp()
+      currentPath = '/stock';
+      mockPathname = '/stock';
+      rerender(<Providers><div>App</div></Providers>);
+      act(() => {
+        listeners.backButton?.({ canGoBack: true });
+      });
+      expect(backSpy).toHaveBeenCalledTimes(2);
+      expect(mockExitApp).toHaveBeenCalledTimes(1);
+
+      unmount();
+    } finally {
+      Object.defineProperty(window.history, 'length', { value: origLength, configurable: true });
+      Object.defineProperty(window, 'location', { value: origLocation, configurable: true });
+      nativeSpy.mockRestore();
+      platformSpy.mockRestore();
+      backSpy.mockRestore();
     }
   });
 });

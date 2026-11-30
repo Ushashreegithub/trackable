@@ -3,7 +3,14 @@ export { MobileBackBar, MobileBottomBar } from './MobileNav';
 export { isEditableKeyboardElement, useKeyboardOpen } from './keyboard';
 export { getPlatformName, isAndroidApp, isCompactViewport, isNativeApp, shouldAutoFocusInput } from './platform';
 export { hapticError, hapticLight, hapticScanSuccess } from './haptics';
-export { handleAndroidBackPress, isColdDetailRoute, registerAndroidBackHandler } from './back-button';
+export {
+  getInAppHistory,
+  handleAndroidBackPress,
+  isColdDetailRoute,
+  recordRouteVisit,
+  registerAndroidBackHandler,
+  resetInAppHistory,
+} from './back-button';
 export { parseInAppPath, registerDeepLinkHandler } from './deep-links';
 export {
   classifyCameraError,

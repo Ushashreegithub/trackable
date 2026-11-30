@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect } from 'react';
-import { registerAndroidBackHandler } from './back-button';
+import { useEffect, useRef } from 'react';
+import { recordRouteVisit, registerAndroidBackHandler } from './back-button';
 import { registerDeepLinkHandler } from './deep-links';
 import { isAndroidApp, isNativeApp } from './platform';
 
@@ -10,19 +10,31 @@ import { isAndroidApp, isNativeApp } from './platform';
  * Renders nothing and returns immediately on desktop web browsers.
  */
 export function MobileBridge({
+  currentRoute,
   onNavigate,
   onBackFallback,
 }: {
+  currentRoute?: string;
   onNavigate?: (path: string) => void;
   onBackFallback?: () => void;
 } = {}) {
+  const onNavigateRef = useRef(onNavigate);
+  onNavigateRef.current = onNavigate;
+  const onBackFallbackRef = useRef(onBackFallback);
+  onBackFallbackRef.current = onBackFallback;
+
   useEffect(() => {
     if (!isNativeApp()) return;
 
-    const cleanupBack = registerAndroidBackHandler(onBackFallback);
-    const cleanupLinks = registerDeepLinkHandler(
-      onNavigate ?? ((path) => window.location.assign(path)),
-    );
+    const fallbackHandler = onBackFallbackRef.current
+      ? () => onBackFallbackRef.current?.()
+      : undefined;
+    const cleanupBack = registerAndroidBackHandler(fallbackHandler);
+    recordRouteVisit(currentRoute ?? (typeof window !== 'undefined' ? window.location.pathname : '/'));
+    const cleanupLinks = registerDeepLinkHandler((path) => {
+      if (onNavigateRef.current) onNavigateRef.current(path);
+      else window.location.assign(path);
+    });
 
     if (isAndroidApp()) {
       void import('@capacitor/status-bar')
@@ -41,7 +53,14 @@ export function MobileBridge({
       cleanupBack();
       cleanupLinks();
     };
-  }, [onNavigate, onBackFallback]);
+    // Native listeners mount once cleanly; route updates and callbacks are tracked via effect/refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeApp() || !currentRoute) return;
+    recordRouteVisit(currentRoute);
+  }, [currentRoute]);
 
   return null;
 }
