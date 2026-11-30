@@ -1,15 +1,21 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { act, screen } from '@testing-library/react';
+import { Capacitor } from '@capacitor/core';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Providers } from '@/app/providers';
+import UnloadingPage from '@/app/(app)/unloading/page';
+import { AppShell } from '@/components/AppShell';
 import { Modal } from '@/components/Dialog';
 import { CameraScanner, ScanBox } from '@/components/Scanner';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { ToastProvider } from '@/components/Toast';
-import { renderWithProviders } from '@/test/utils';
-import type { User } from '@/lib/types';
+import { IssueForm } from '@/components/issuing/IssueForm';
+import { api, resetAuthRedirectState } from '@/lib/api';
+import { page, renderWithProviders } from '@/test/utils';
+import type { MaterialRequest, User } from '@/lib/types';
 import {
   MobileBackBar,
   MobileBottomBar,
@@ -24,16 +30,42 @@ import {
 let mockPathname = '/scan';
 const mockBack = vi.fn();
 const mockPush = vi.fn();
+const mockReplace = vi.fn();
+const mockGetLaunchUrl = vi.fn<() => Promise<{ url?: string } | undefined>>(async () => undefined);
+const mockAddAppListener = vi.fn<(event: string, cb: (data: unknown) => void) => Promise<{ remove: () => Promise<void> }>>(
+  async () => ({ remove: vi.fn().mockResolvedValue(undefined) }),
+);
+const mockExitApp = vi.fn(async () => undefined);
 
 vi.mock('next/navigation', () => ({
   usePathname: () => mockPathname,
-  useRouter: () => ({ back: mockBack, push: mockPush }),
+  useRouter: () => ({ back: mockBack, push: mockPush, replace: mockReplace }),
+}));
+
+vi.mock('@capacitor/app', () => ({
+  App: {
+    getLaunchUrl: () => mockGetLaunchUrl(),
+    addListener: (event: string, cb: (data: unknown) => void) => mockAddAppListener(event, cb),
+    exitApp: () => mockExitApp(),
+  },
 }));
 
 beforeEach(() => {
   mockPathname = '/scan';
   mockBack.mockReset();
   mockPush.mockReset();
+  mockReplace.mockReset();
+  mockGetLaunchUrl.mockReset();
+  mockGetLaunchUrl.mockResolvedValue(undefined);
+  mockAddAppListener.mockReset();
+  mockAddAppListener.mockImplementation(async () => ({ remove: vi.fn().mockResolvedValue(undefined) }));
+  mockExitApp.mockReset();
+  resetAuthRedirectState();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const makeUser = (role: User['role'], role_display: string = role): User => ({
@@ -652,5 +684,356 @@ describe('Phase 4.3A P1-3: Android back dismisses SearchableSelect before Modal 
     expect(backSpy).toHaveBeenCalledTimes(1);
     Object.defineProperty(window.history, 'length', { value: origLength, configurable: true });
     backSpy.mockRestore();
+  });
+});
+
+describe('Phase 4.3B: Auth history replacement & redirect lock recovery', () => {
+  it('AppShell logout calls /auth/logout and uses location.replace(/login) so Back cannot re-enter auth pages', async () => {
+    const replaceSpy = vi.fn();
+    const assignSpy = vi.fn();
+    const origLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      value: { ...origLocation, pathname: '/scan', search: '', replace: replaceSpy, assign: assignSpy },
+      configurable: true,
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/bff/auth/me')) return new Response(JSON.stringify(makeUser('WAREHOUSE', 'Warehouse')), { status: 200 });
+      if (url.startsWith('/bff/notifications/unread-count')) return new Response(JSON.stringify({ unread_count: 0 }), { status: 200 });
+      if (url === '/auth/logout') return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      renderWithProviders(<AppShell><div>Shell content</div></AppShell>);
+      await screen.findByText('Shell content');
+      await userEvent.click(screen.getAllByRole('button', { name: 'Sign out' })[0]);
+
+      await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/login'));
+      expect(assignSpy).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledWith('/auth/logout', { method: 'POST' });
+    } finally {
+      Object.defineProperty(window, 'location', { value: origLocation, configurable: true });
+    }
+  });
+
+  it('api 401 uses location.replace once across concurrent calls, resets if interrupted, and avoids looping on /login', async () => {
+    vi.useFakeTimers();
+    const replaceSpy = vi.fn();
+    const assignSpy = vi.fn();
+    const origLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      value: { ...origLocation, pathname: '/packages/pkg-1', search: '?tab=trace', replace: replaceSpy, assign: assignSpy },
+      configurable: true,
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ message: 'Expired' }), { status: 401 })),
+    );
+
+    try {
+      await Promise.allSettled([api('inventory/packages/1'), api('inventory/packages/2')]);
+      expect(replaceSpy).toHaveBeenCalledTimes(1);
+      expect(replaceSpy).toHaveBeenCalledWith('/login?next=%2Fpackages%2Fpkg-1%3Ftab%3Dtrace');
+      expect(assignSpy).not.toHaveBeenCalled();
+
+      // If navigation was interrupted, lock resets cleanly so a later 401 still redirects
+      vi.advanceTimersByTime(3100);
+      await expect(api('inventory/packages/3')).rejects.toThrow();
+      expect(replaceSpy).toHaveBeenCalledTimes(2);
+
+      // Already on /login -> do not redirect into /login?next=/login
+      vi.advanceTimersByTime(3100);
+      Object.defineProperty(window, 'location', {
+        value: { ...origLocation, pathname: '/login', search: '', replace: replaceSpy, assign: assignSpy },
+        configurable: true,
+      });
+      await expect(api('auth/me')).rejects.toThrow();
+      expect(replaceSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(window, 'location', { value: origLocation, configurable: true });
+    }
+  });
+});
+
+describe('Phase 4.3B: Mobile deep links via router & cold-start Back fallback', () => {
+  it('wires Next router into MobileBridge for cold & warm deep links and falls back safely when cold history is empty', async () => {
+    const origLocation = window.location;
+    const assignSpy = vi.fn();
+    let mockLocPathname = '/';
+    Object.defineProperty(window, 'location', {
+      value: {
+        ...origLocation,
+        get pathname() {
+          return mockLocPathname;
+        },
+        search: '',
+        assign: assignSpy,
+      },
+      configurable: true,
+    });
+
+    const listeners: Record<string, ((data: unknown) => void) | undefined> = {};
+    const removeSpy = vi.fn().mockResolvedValue(undefined);
+    const nativeSpy = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    mockGetLaunchUrl.mockResolvedValue({ url: 'trackable://packages/pkg-cold' });
+    mockAddAppListener.mockImplementation(async (eventName: string, cb: (data: unknown) => void) => {
+      listeners[eventName] = cb;
+      return { remove: removeSpy };
+    });
+
+    try {
+      const { unmount } = render(<Providers><div>Root child</div></Providers>);
+
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/packages/pkg-cold'));
+      expect(assignSpy).not.toHaveBeenCalled();
+
+      // Warm deep link when app is already running
+      act(() => {
+        listeners.appUrlOpen?.({ url: 'https://trackable.example.com/scan/tok-99?src=qr' });
+      });
+      expect(mockPush).toHaveBeenCalledWith('/scan/tok-99?src=qr');
+
+      // Disallowed deep link stays blocked
+      act(() => {
+        listeners.appUrlOpen?.({ url: 'https://evil.example//phish' });
+      });
+      expect(mockPush).toHaveBeenCalledTimes(2);
+
+      // Cold-start hardware Back on detail route with empty history uses fallback router.replace('/') instead of exiting
+      mockLocPathname = '/packages/pkg-cold';
+      const origLength = window.history.length;
+      Object.defineProperty(window.history, 'length', { value: 1, configurable: true });
+      act(() => {
+        listeners.backButton?.({ canGoBack: false });
+      });
+      expect(mockReplace).toHaveBeenCalledWith('/');
+      expect(mockExitApp).not.toHaveBeenCalled();
+      Object.defineProperty(window.history, 'length', { value: origLength, configurable: true });
+
+      unmount();
+      await waitFor(() => expect(removeSpy).toHaveBeenCalled());
+    } finally {
+      Object.defineProperty(window, 'location', { value: origLocation, configurable: true });
+      nativeSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
+  });
+
+  it('distinguishes cold detail routes from landing root in handleAndroidBackPress', () => {
+    const origLocation = window.location;
+    const exitApp = vi.fn();
+    const fallback = vi.fn();
+
+    try {
+      Object.defineProperty(window, 'location', { value: { ...origLocation, pathname: '/packages/uuid-1' }, configurable: true });
+      expect(handleAndroidBackPress(false, exitApp, fallback)).toBe('navigated-fallback');
+      expect(fallback).toHaveBeenCalledTimes(1);
+      expect(exitApp).not.toHaveBeenCalled();
+
+      Object.defineProperty(window, 'location', { value: { ...origLocation, pathname: '/stock' }, configurable: true });
+      expect(handleAndroidBackPress(false, exitApp, fallback)).toBe('exit-app');
+      expect(exitApp).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'location', { value: origLocation, configurable: true });
+    }
+  });
+});
+
+describe('Phase 4.3B: Unloading & IssueForm scan concurrency and mobile autofocus', () => {
+  it('respects shouldAutoFocusInput on UnloadingPage and locks rapid duplicate scans while busy, recovering on error', async () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+
+    let resolveScan!: (res: Response) => void;
+    let scanCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/bff/auth/me')) return new Response(JSON.stringify(makeUser('RECEIVING', 'Receiving')), { status: 200 });
+        if (url.startsWith('/bff/receiving/goods-receipts')) return new Response(JSON.stringify(page([])), { status: 200 });
+        if (url.startsWith('/bff/inventory/packages/resolve')) {
+          scanCalls++;
+          return new Promise<Response>((res) => {
+            resolveScan = res;
+          });
+        }
+        if (url.startsWith('/bff/inventory/packages')) return new Response(JSON.stringify(page([])), { status: 200 });
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    try {
+      const { unmount } = renderWithProviders(<UnloadingPage />);
+      const truckInput = await screen.findByLabelText('Find truck');
+      // Mobile viewport does not auto-open virtual keyboard on /unloading entry
+      expect(truckInput).not.toHaveFocus();
+
+      const scanInput = screen.getByLabelText('Scan the bag label');
+      await userEvent.type(scanInput, 'BAG-001{Enter}');
+      await userEvent.type(scanInput, 'BAG-001{Enter}');
+
+      expect(scanCalls).toBe(1);
+
+      // Fail first resolution -> busy resets cleanly so next scan executes
+      await act(async () => {
+        resolveScan(new Response(JSON.stringify({ message: 'Package not found' }), { status: 404 }));
+      });
+      expect(await screen.findByText('Package not found')).toBeInTheDocument();
+
+      await userEvent.type(scanInput, 'BAG-002{Enter}');
+      expect(scanCalls).toBe(2);
+      await act(async () => {
+        resolveScan(new Response(JSON.stringify({ message: 'Try again' }), { status: 404 }));
+      });
+      unmount();
+
+      // Desktop viewport preserves Find truck autofocus
+      Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+      const desktop = renderWithProviders(<UnloadingPage />);
+      expect(await screen.findByLabelText('Find truck')).toHaveFocus();
+      desktop.unmount();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
+
+  it('prevents concurrent scan resolution requests in IssueForm and unlocks after error', async () => {
+    let resolveScan!: (res: Response) => void;
+    let scanCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/bff/policy')) return new Response(JSON.stringify({ 'issue.whole_packages_only': true }), { status: 200 });
+        if (url.startsWith('/bff/inventory/requests/req-1/suggestions')) return new Response('[]', { status: 200 });
+        if (url.startsWith('/bff/inventory/packages/resolve')) {
+          scanCalls++;
+          return new Promise<Response>((res) => {
+            resolveScan = res;
+          });
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    const request = {
+      id: 'req-1',
+      request_number: 'REQ-001',
+      lines: [{ id: 'l1', material: 5, remaining_quantity: '100' }],
+    } as unknown as MaterialRequest;
+
+    renderWithProviders(<IssueForm request={request} onIssued={vi.fn()} />);
+    const input = screen.getByLabelText('Scan package to pick');
+
+    await userEvent.type(input, 'PKG-1{Enter}');
+    await userEvent.type(input, 'PKG-1{Enter}');
+    expect(scanCalls).toBe(1);
+
+    await act(async () => {
+      resolveScan(new Response(JSON.stringify({ message: 'Unknown code' }), { status: 404 }));
+    });
+    expect(await screen.findByText('Unknown code')).toBeInTheDocument();
+
+    await userEvent.type(input, 'PKG-2{Enter}');
+    expect(scanCalls).toBe(2);
+    await act(async () => {
+      resolveScan(new Response(JSON.stringify({ message: 'Unknown code 2' }), { status: 404 }));
+    });
+  });
+});
+
+describe('Phase 4.3B: Keyboard lifecycle across device rotation', () => {
+  it('preserves keyboard-open state when rotating mid-typing and restores MobileBottomBar when keyboard closes or auto-dismisses', () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    const origVisualViewport = window.visualViewport;
+
+    const vvListeners = new Map<string, Set<EventListener>>();
+    const mockVv = {
+      width: 390,
+      height: 800,
+      addEventListener: (type: string, cb: EventListener) => {
+        if (!vvListeners.has(type)) vvListeners.set(type, new Set());
+        vvListeners.get(type)!.add(cb);
+      },
+      removeEventListener: (type: string, cb: EventListener) => {
+        vvListeners.get(type)?.delete(cb);
+      },
+    };
+    const emitVvResize = () => {
+      vvListeners.get('resize')?.forEach((cb) => cb(new Event('resize')));
+    };
+
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
+
+    try {
+      const { unmount } = renderWithProviders(
+        <div>
+          <input aria-label="Lot search" type="text" />
+          <MobileBottomBar user={makeUser('WAREHOUSE', 'Warehouse')} unreadCount={0} onLogout={vi.fn()} />
+        </div>,
+      );
+
+      const input = screen.getByLabelText('Lot search');
+      input.focus();
+
+      // Open keyboard in portrait
+      act(() => {
+        mockVv.height = 460;
+        emitVvResize();
+      });
+      expect(screen.queryByRole('navigation', { name: 'Mobile navigation' })).not.toBeInTheDocument();
+
+      // Rotate to landscape while keyboard stays open (shrunk 200px height) -> nav remains hidden
+      act(() => {
+        Object.defineProperty(window, 'innerWidth', { value: 800, configurable: true });
+        Object.defineProperty(window, 'innerHeight', { value: 200, configurable: true });
+        mockVv.width = 800;
+        mockVv.height = 200;
+        emitVvResize();
+      });
+      expect(screen.queryByRole('navigation', { name: 'Mobile navigation' })).not.toBeInTheDocument();
+
+      // Keyboard closes in landscape (390px) even with input still focused -> nav restores
+      act(() => {
+        Object.defineProperty(window, 'innerHeight', { value: 390, configurable: true });
+        mockVv.height = 390;
+        emitVvResize();
+      });
+      expect(screen.getByRole('navigation', { name: 'Mobile navigation' })).toBeInTheDocument();
+
+      // Re-open keyboard in landscape (baseline is now 390px) -> nav hides again
+      act(() => {
+        mockVv.height = 200;
+        emitVvResize();
+      });
+      expect(screen.queryByRole('navigation', { name: 'Mobile navigation' })).not.toBeInTheDocument();
+
+      // Rotate back to portrait while keyboard auto-closes on rotation -> nav restores
+      act(() => {
+        Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+        Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+        mockVv.width = 390;
+        mockVv.height = 800;
+        emitVvResize();
+      });
+      expect(screen.getByRole('navigation', { name: 'Mobile navigation' })).toBeInTheDocument();
+
+      unmount();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
+      Object.defineProperty(window, 'visualViewport', { value: origVisualViewport, configurable: true });
+    }
   });
 });

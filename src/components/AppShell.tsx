@@ -66,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const logout = async () => {
     await fetch('/auth/logout', { method: 'POST' }).catch(() => undefined);
     qc.clear();
-    window.location.assign('/login');
+    window.location.replace('/login');
   };
 
   return (

@@ -60,6 +60,16 @@ type Options = {
 };
 
 let redirecting = false;
+let redirectResetTimer: ReturnType<typeof setTimeout> | null = null;
+const REDIRECT_RESET_MS = 3000;
+
+export function resetAuthRedirectState() {
+  redirecting = false;
+  if (redirectResetTimer !== null) {
+    clearTimeout(redirectResetTimer);
+    redirectResetTimer = null;
+  }
+}
 
 export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -86,10 +96,20 @@ export async function api<T = unknown>(path: string, opts: Options = {}): Promis
   }
 
   const requestId = resp.headers.get('x-request-id');
-  if (resp.status === 401 && typeof window !== 'undefined' && !redirecting) {
+  if (
+    resp.status === 401 &&
+    typeof window !== 'undefined' &&
+    !redirecting &&
+    !window.location.pathname.startsWith('/login')
+  ) {
     redirecting = true;
+    redirectResetTimer = setTimeout(resetAuthRedirectState, REDIRECT_RESET_MS);
     const next = encodeURIComponent(window.location.pathname + window.location.search);
-    window.location.assign(`/login?next=${next}`);
+    try {
+      window.location.replace(`/login?next=${next}`);
+    } catch {
+      resetAuthRedirectState();
+    }
   }
   if (resp.status === 204) return undefined as T;
   const text = await resp.text();

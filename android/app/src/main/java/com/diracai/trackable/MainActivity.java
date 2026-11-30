@@ -7,6 +7,7 @@ import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import java.io.IOException;
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends BridgeActivity {
 
     private TrackableWebViewClient trackableWebViewClient;
+    private OnBackPressedCallback offlineBackCallback;
     private final AtomicBoolean reconnecting = new AtomicBoolean(false);
     private final AtomicBoolean openingSettings = new AtomicBoolean(false);
 
@@ -28,6 +30,27 @@ public class MainActivity extends BridgeActivity {
             this.bridge.setWebViewClient(this.trackableWebViewClient);
             this.bridge.getWebView().addJavascriptInterface(new OfflineRecoveryBridge(this.bridge), "TrackableOfflineBridge");
             this.bridge.getWebView().addJavascriptInterface(new AppSettingsBridge(this.bridge), "TrackablePermissionBridge");
+        }
+        if (this.offlineBackCallback == null) {
+            this.offlineBackCallback = new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    WebView webView = bridge != null ? bridge.getWebView() : null;
+                    String currentUrl = webView != null ? webView.getUrl() : null;
+                    String errorUrl = bridge != null ? bridge.getErrorUrl() : null;
+                    if (OfflineRecoveryPolicy.isErrorPageUrl(currentUrl, errorUrl)) {
+                        finish();
+                        return;
+                    }
+                    setEnabled(false);
+                    try {
+                        getOnBackPressedDispatcher().onBackPressed();
+                    } finally {
+                        setEnabled(true);
+                    }
+                }
+            };
+            getOnBackPressedDispatcher().addCallback(this, this.offlineBackCallback);
         }
     }
 

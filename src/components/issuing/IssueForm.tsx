@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ApiError, api, newIdempotencyKey, post } from '@/lib/api';
 import { useApi, usePolicy } from '@/lib/hooks';
 import { fmtDate, fmtQty } from '@/lib/format';
@@ -28,6 +28,8 @@ export function IssueForm({ request, onIssued }: { request: MaterialRequest; onI
   const [overrideReason, setOverrideReason] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const scanningRef = useRef(false);
 
   const body = {
     material_request: request.id, received_by_name: receivedBy, reference, notes,
@@ -46,6 +48,9 @@ export function IssueForm({ request, onIssued }: { request: MaterialRequest; onI
   };
 
   const addScanned = async (code: string) => {
+    if (scanningRef.current) return;
+    scanningRef.current = true;
+    setScanning(true);
     setError(null);
     try {
       const p = await api<Package>('inventory/packages/resolve', { query: { code } });
@@ -62,6 +67,9 @@ export function IssueForm({ request, onIssued }: { request: MaterialRequest; onI
       }]));
     } catch (e) {
       setError(e);
+    } finally {
+      scanningRef.current = false;
+      setScanning(false);
     }
   };
 
@@ -108,7 +116,7 @@ export function IssueForm({ request, onIssued }: { request: MaterialRequest; onI
         </div>
       )}
 
-      <ScanBox onScan={addScanned} label="Scan package to pick" autoFocus={false} />
+      <ScanBox onScan={addScanned} label="Scan package to pick" busy={scanning} autoFocus={false} />
 
       {picks.length > 0 && (
         <Table head={['Package', 'Lot', 'Available', 'Issue quantity', '']}>

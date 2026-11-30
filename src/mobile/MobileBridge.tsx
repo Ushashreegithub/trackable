@@ -9,11 +9,17 @@ import { isAndroidApp, isNativeApp } from './platform';
  * Single root bridge for Capacitor Android integration.
  * Renders nothing and returns immediately on desktop web browsers.
  */
-export function MobileBridge({ onNavigate }: { onNavigate?: (path: string) => void } = {}) {
+export function MobileBridge({
+  onNavigate,
+  onBackFallback,
+}: {
+  onNavigate?: (path: string) => void;
+  onBackFallback?: () => void;
+} = {}) {
   useEffect(() => {
     if (!isNativeApp()) return;
 
-    const cleanupBack = registerAndroidBackHandler();
+    const cleanupBack = registerAndroidBackHandler(onBackFallback);
     const cleanupLinks = registerDeepLinkHandler(
       onNavigate ?? ((path) => window.location.assign(path)),
     );
@@ -35,7 +41,7 @@ export function MobileBridge({ onNavigate }: { onNavigate?: (path: string) => vo
       cleanupBack();
       cleanupLinks();
     };
-  }, [onNavigate]);
+  }, [onNavigate, onBackFallback]);
 
   return null;
 }

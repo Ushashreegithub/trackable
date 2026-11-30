@@ -1,7 +1,18 @@
 import { isAndroidApp } from './platform';
 
-export type BackPressResult = 'closed-dropdown' | 'closed-dialog' | 'closed-drawer' | 'navigated-back' | 'exit-app';
+export type BackPressResult =
+  | 'closed-dropdown'
+  | 'closed-dialog'
+  | 'closed-drawer'
+  | 'navigated-back'
+  | 'navigated-fallback'
+  | 'exit-app';
 export const CLOSE_SELECT_EVENT = 'trackable:close-select';
+
+export function isColdDetailRoute(pathname: string): boolean {
+  if (pathname === '/tasks' || pathname === '/notifications' || pathname === '/search') return true;
+  return /^\/(scan|packages|receipts|requests|issues|lab\/samples|reports|admin\/master)\/[^/]+/.test(pathname);
+}
 
 /**
  * Pure DOM/history handler for Android hardware back presses:
@@ -9,9 +20,14 @@ export const CLOSE_SELECT_EVENT = 'trackable:close-select';
  * 2) Dismiss innermost open modal dialog (`[role="dialog"]`) via Escape (matches `Dialog.tsx`).
  * 3) Dismiss open AppShell mobile navigation drawer backdrop if visible.
  * 4) Step back in WebView history when possible.
- * 5) Otherwise delegate to `exitApp()`.
+ * 5) If launched directly onto a detail/deep-link route with empty history, fall back to home.
+ * 6) Otherwise delegate to `exitApp()`.
  */
-export function handleAndroidBackPress(canGoBack: boolean, exitApp: () => void): BackPressResult {
+export function handleAndroidBackPress(
+  canGoBack: boolean,
+  exitApp: () => void,
+  onFallbackNavigate?: () => void,
+): BackPressResult {
   if (typeof document !== 'undefined') {
     const dismissEvent = new CustomEvent(CLOSE_SELECT_EVENT, { cancelable: true });
     document.dispatchEvent(dismissEvent);
@@ -32,11 +48,15 @@ export function handleAndroidBackPress(canGoBack: boolean, exitApp: () => void):
     window.history.back();
     return 'navigated-back';
   }
+  if (typeof window !== 'undefined' && onFallbackNavigate && isColdDetailRoute(window.location.pathname)) {
+    onFallbackNavigate();
+    return 'navigated-fallback';
+  }
   exitApp();
   return 'exit-app';
 }
 
-export function registerAndroidBackHandler(): () => void {
+export function registerAndroidBackHandler(onFallbackNavigate?: () => void): () => void {
   if (!isAndroidApp()) return () => undefined;
 
   let active = true;
@@ -45,9 +65,13 @@ export function registerAndroidBackHandler(): () => void {
   void import('@capacitor/app')
     .then(({ App }) =>
       App.addListener('backButton', ({ canGoBack }) => {
-        handleAndroidBackPress(canGoBack, () => {
-          void App.exitApp();
-        });
+        handleAndroidBackPress(
+          canGoBack,
+          () => {
+            void App.exitApp();
+          },
+          onFallbackNavigate,
+        );
       }),
     )
     .then((handle) => {

@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, post, type Paginated } from '@/lib/api';
 import { useApi, useMe, useRefresh } from '@/lib/hooks';
 import { can } from '@/lib/roles';
 import { matchesTruck, plateKey } from '@/lib/trucks';
+import { shouldAutoFocusInput } from '@/mobile';
 import { fmtDateTime, fmtQty } from '@/lib/format';
 import type { Package, PackageListItem, ReceiptListItem } from '@/lib/types';
 import { ActionError, Button, Card, ErrorState, LinkButton, Loading, PageHeader, Table, Td, Alert } from '@/components/ui';
@@ -42,9 +43,15 @@ export default function UnloadingPage() {
   const putaway = useApi<Paginated<PackageListItem>>('inventory/packages', { status: 'AWAITING_PUTAWAY', page_size: 200, ordering: 'created_at' });
   const [scanned, setScanned] = useState<Package | null>(null);
   const [scanError, setScanError] = useState<unknown>(null);
+  const [scanning, setScanning] = useState(false);
+  const scanningRef = useRef(false);
   const router = useRouter();
   const me = useMe();
   const [truck, setTruck] = useState('');
+  const truckRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (shouldAutoFocusInput()) truckRef.current?.focus();
+  }, []);
   const [starting, setStarting] = useState<string | null>(null);
   const [startError, setStartError] = useState<unknown>(null);
   const [weighing, setWeighing] = useState<ReceiptListItem | null>(null);
@@ -70,6 +77,9 @@ export default function UnloadingPage() {
   };
 
   const onScan = async (code: string) => {
+    if (scanningRef.current) return;
+    scanningRef.current = true;
+    setScanning(true);
     setScanError(null);
     try {
       const pkg = await api<Package>('inventory/packages/resolve', { query: { code } });
@@ -77,6 +87,9 @@ export default function UnloadingPage() {
       else setScanError(new Error(`${pkg.package_id} is ${pkg.status_display.toLowerCase()} — ${pkg.status === 'CREATED' ? 'print its label first' : 'nothing to put away'}.`));
     } catch (e) {
       setScanError(e);
+    } finally {
+      scanningRef.current = false;
+      setScanning(false);
     }
   };
 
@@ -86,10 +99,11 @@ export default function UnloadingPage() {
       <div className="space-y-4">
         <Card title={`Trucks at receiving (${inQueue.length})`}>
           <TextField
+            ref={truckRef}
             label="Find truck"
             placeholder="Vehicle no., gate entry or invoice — e.g. OD02AB4521"
             value={truck}
-            autoFocus
+            autoFocus={shouldAutoFocusInput()}
             autoComplete="off"
             onChange={(e) => { setTruck(e.target.value); setStartError(null); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && found.length === 1) { e.preventDefault(); router.push(`/receipts/${found[0].id}`); } }}
@@ -143,7 +157,7 @@ export default function UnloadingPage() {
         </Card>
 
         <Card title="Put a bag away">
-          <ScanBox onScan={onScan} label="Scan the bag label" autoFocus={false} />
+          <ScanBox onScan={onScan} label="Scan the bag label" busy={scanning} autoFocus={false} />
           <div className="mt-2"><ActionError error={scanError} /></div>
         </Card>
 
