@@ -9,21 +9,25 @@ import { Providers } from '@/app/providers';
 import { LabelSheet } from '@/app/(app)/labels/LabelSheet';
 import UnloadingPage from '@/app/(app)/unloading/page';
 import { AppShell } from '@/components/AppShell';
+import { Attachments } from '@/components/Attachments';
 import { Modal } from '@/components/Dialog';
 import { CameraScanner, ScanBox } from '@/components/Scanner';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { ToastProvider } from '@/components/Toast';
 import { IssueForm } from '@/components/issuing/IssueForm';
-import { api, resetAuthRedirectState } from '@/lib/api';
+import { ApiError, api, download, resetAuthRedirectState } from '@/lib/api';
 import { mockFetch, page, renderWithProviders } from '@/test/utils';
 import type { MaterialRequest, User } from '@/lib/types';
 import {
   MobileBackBar,
   MobileBottomBar,
+  NATIVE_DOWNLOAD_RESULT_EVENT,
   NATIVE_PRINT_RESULT_EVENT,
   classifyCameraError,
+  getDownloadStrategy,
   getInAppHistory,
   handleAndroidBackPress,
+  hasNativeDownloadBridge,
   hasNativePrintBridge,
   isAndroidApp,
   isNativeApp,
@@ -1365,6 +1369,187 @@ describe('Phase 4.4 Stage 1: Native Android printing', () => {
       expect(await screen.findByRole('dialog')).toHaveTextContent('Did the labels print correctly?');
     } finally {
       windowPrintSpy.mockRestore();
+      nativeSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
+  });
+});
+
+describe('Phase 4.4 Stage 2: Native Android downloads', () => {
+  afterEach(() => {
+    delete (window as unknown as { TrackableDownloadBridge?: unknown }).TrackableDownloadBridge;
+  });
+
+  it('keeps browser-blob strategy on desktop web and selects native strategy only on Android with bridge', () => {
+    (window as unknown as { TrackableDownloadBridge?: { downloadBffPath: () => void } }).TrackableDownloadBridge = {
+      downloadBffPath: vi.fn(),
+    };
+    expect(hasNativeDownloadBridge()).toBe(false);
+    expect(getDownloadStrategy()).toBe('browser-blob');
+
+    const nativeSpy = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    try {
+      expect(hasNativeDownloadBridge()).toBe(true);
+      expect(getDownloadStrategy()).toBe('native-filesystem-share');
+    } finally {
+      nativeSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
+  });
+
+  it('preserves blob anchor download on desktop and mobile browsers', async () => {
+    const createObjectURL = vi.fn(() => 'blob:https://calderys.diracai.com/test-file');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const downloadBridgeSpy = vi.fn();
+    (window as unknown as { TrackableDownloadBridge?: { downloadBffPath: () => void } }).TrackableDownloadBridge = {
+      downloadBffPath: downloadBridgeSpy,
+    };
+
+    const fetchFn = vi.fn(async () => new Response('col1,col2\n1,2\n', {
+      status: 200,
+      headers: {
+        'content-type': 'text/csv',
+        'content-disposition': 'attachment; filename="inward.csv"',
+      },
+    }));
+    vi.stubGlobal('fetch', fetchFn);
+
+    try {
+      await download('reports/inward-register', { export: 'csv' });
+      expect(fetchFn).toHaveBeenCalledWith('/bff/reports/inward-register?export=csv', { credentials: 'same-origin' });
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(downloadBridgeSpy).not.toHaveBeenCalled();
+    } finally {
+      clickSpy.mockRestore();
+    }
+  });
+
+  it('routes Attachment PDFs and XLSX/CSV exports through TrackableDownloadBridge on Android and handles errors/cancellation', async () => {
+    const nativeSpy = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    const createObjectURL = vi.fn(() => 'blob:unused');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL }));
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const calls: Array<{ requestId: string; path: string }> = [];
+    const downloadBffPath = vi.fn((requestId: string, bffPath: string) => {
+      calls.push({ requestId, path: bffPath });
+      if (bffPath.includes('forbidden')) {
+        queueMicrotask(() => {
+          window.dispatchEvent(
+            new CustomEvent(NATIVE_DOWNLOAD_RESULT_EVENT, {
+              detail: {
+                requestId,
+                status: 'error',
+                errorStatus: 403,
+                errorCode: 'forbidden',
+                errorMessage: 'You do not have permission to download this document.',
+                serverRequestId: 'req-403',
+              },
+            }),
+          );
+        });
+        return;
+      }
+      if (bffPath.includes('cancelled')) {
+        queueMicrotask(() => {
+          window.dispatchEvent(
+            new CustomEvent(NATIVE_DOWNLOAD_RESULT_EVENT, {
+              detail: { requestId, status: 'cancelled', errorMessage: 'Download cancelled.' },
+            }),
+          );
+        });
+        return;
+      }
+      queueMicrotask(() => {
+        window.dispatchEvent(
+          new CustomEvent(NATIVE_DOWNLOAD_RESULT_EVENT, {
+            detail: { requestId, status: 'opened', filename: 'coa_report.pdf' },
+          }),
+        );
+      });
+    });
+
+    (window as unknown as { TrackableDownloadBridge?: { downloadBffPath: (id: string, p: string) => void } }).TrackableDownloadBridge = {
+      downloadBffPath,
+    };
+
+    try {
+      const user = userEvent.setup();
+      renderWithProviders(
+        <Attachments
+          docs={[
+            {
+              id: 'doc-1',
+              document_type: 'COA',
+              original_filename: 'coa_report.pdf',
+              file_size_bytes: 20480,
+              uploaded_by_name: 'Lab Tech',
+              download_url: 'https://calderys.diracai.com/api/v1/laboratory/attachments/doc-1/download/',
+              created_at: '2026-12-01T10:00:00Z',
+              notes: '',
+            },
+            {
+              id: 'doc-forbidden',
+              document_type: 'INVOICE',
+              original_filename: 'restricted.pdf',
+              file_size_bytes: 10240,
+              uploaded_by_name: 'Gate',
+              download_url: '/api/v1/receiving/documents/doc-forbidden/download/',
+              created_at: '2026-12-01T10:00:00Z',
+              notes: '',
+            },
+          ]}
+          uploadPath="laboratory/samples/s-1/attachments"
+          types={['COA', 'INVOICE']}
+          canUpload={false}
+          onUploaded={() => undefined}
+        />,
+      );
+
+      const buttons = screen.getAllByRole('button', { name: 'Download' });
+      await user.click(buttons[0]);
+      await waitFor(() => expect(calls[0]?.path).toBe('/bff/laboratory/attachments/doc-1/download'));
+
+      await download('reports/inward-register', { export: 'xlsx' });
+      expect(calls[1]?.path).toBe('/bff/reports/inward-register?export=xlsx');
+
+      // 403 error from native download surfaces toast message in Attachments and ApiError in download()
+      await user.click(buttons[1]);
+      expect(await screen.findByText('You do not have permission to download this document.')).toBeInTheDocument();
+
+      await expect(download('receiving/documents/doc-forbidden/download')).rejects.toMatchObject({
+        name: 'Error',
+        status: 403,
+        code: 'forbidden',
+        requestId: 'req-403',
+      });
+      await expect(download('receiving/documents/doc-forbidden/download')).rejects.toBeInstanceOf(ApiError);
+
+      // Cancelled download rejects cleanly without claiming success
+      await expect(download('receiving/documents/cancelled/download')).rejects.toThrow('Download cancelled.');
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(createObjectURL).not.toHaveBeenCalled();
+    } finally {
+      nativeSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
+  });
+
+  it('reports an actionable error when TrackableDownloadBridge is missing on Android', async () => {
+    const nativeSpy = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    try {
+      await expect(download('reports/current-stock', { export: 'csv' })).rejects.toThrow(
+        'File downloads require an updated Trackable Android app build.',
+      );
+    } finally {
       nativeSpy.mockRestore();
       platformSpy.mockRestore();
     }

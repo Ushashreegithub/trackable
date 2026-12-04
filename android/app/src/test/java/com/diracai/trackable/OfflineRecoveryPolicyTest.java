@@ -80,4 +80,61 @@ public class OfflineRecoveryPolicyTest {
         assertEquals("unknown", OfflineRecoveryPolicy.classifyPrintJobOutcome(false, false, false));
         assertEquals("submitted", OfflineRecoveryPolicy.classifyPrintJobOutcome(false, false, true));
     }
+
+    @Test
+    public void safeBffDownloadResolutionAllowsOnlySameOriginBffPaths() {
+        assertEquals(
+            PROD_URL + "/bff/receiving/documents/doc-1/download",
+            OfflineRecoveryPolicy.resolveSafeBffUrl(PROD_URL, "/bff/receiving/documents/doc-1/download", false)
+        );
+        assertEquals(
+            PROD_URL + "/bff/reports/inward-register?export=xlsx",
+            OfflineRecoveryPolicy.resolveSafeBffUrl(PROD_URL, "/bff/reports/inward-register?export=xlsx", false)
+        );
+        assertNull(OfflineRecoveryPolicy.resolveSafeBffUrl(PROD_URL, "https://evil.com/bff/x", false));
+        assertNull(OfflineRecoveryPolicy.resolveSafeBffUrl(PROD_URL, "//evil.com/bff/x", false));
+        assertNull(OfflineRecoveryPolicy.resolveSafeBffUrl(PROD_URL, "/api/v1/auth/login", false));
+        assertNull(OfflineRecoveryPolicy.resolveSafeBffUrl(PROD_URL, "/bff/../admin", false));
+        assertNull(OfflineRecoveryPolicy.resolveSafeBffUrl(PROD_URL, "/bff/x\r\nHost: evil", false));
+        assertNull(OfflineRecoveryPolicy.resolveSafeBffUrl("http://10.0.2.2:3000", "/bff/reports/x", false));
+        assertEquals(
+            "http://10.0.2.2:3000/bff/reports/x",
+            OfflineRecoveryPolicy.resolveSafeBffUrl("http://10.0.2.2:3000", "/bff/reports/x", true)
+        );
+    }
+
+    @Test
+    public void downloadRequestIdFilenameAndMimeParsingAreSanitized() {
+        assertTrue(OfflineRecoveryPolicy.isValidDownloadRequestId("dl_1700000000_1"));
+        assertFalse(OfflineRecoveryPolicy.isValidDownloadRequestId("bad'id;alert(1)"));
+        assertFalse(OfflineRecoveryPolicy.isValidDownloadRequestId(""));
+        assertFalse(OfflineRecoveryPolicy.isValidDownloadRequestId(null));
+
+        assertEquals(
+            "coa_report.pdf",
+            OfflineRecoveryPolicy.parseDownloadFilename("attachment; filename=\"../../coa_report.pdf\"", "application/pdf")
+        );
+        assertEquals(
+            "lab test report.pdf",
+            OfflineRecoveryPolicy.parseDownloadFilename(
+                "attachment; filename*=UTF-8''lab%20test%20report.pdf",
+                "application/pdf"
+            )
+        );
+        assertEquals(
+            "inward-register.xlsx",
+            OfflineRecoveryPolicy.parseDownloadFilename(
+                "attachment; filename=inward-register",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+        );
+        assertEquals(
+            "text/csv",
+            OfflineRecoveryPolicy.normalizeMimeType("application/octet-stream", "export.csv")
+        );
+        assertEquals(
+            "application/pdf",
+            OfflineRecoveryPolicy.normalizeMimeType("application/pdf; charset=utf-8", "coa.pdf")
+        );
+    }
 }

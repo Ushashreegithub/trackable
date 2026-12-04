@@ -21,12 +21,21 @@ export {
   supportsNativeHapticScanFeedback,
 } from './scanner';
 export {
+  NATIVE_DOWNLOAD_RESULT_EVENT,
   NATIVE_PRINT_RESULT_EVENT,
+  downloadViaNativeBridge,
   getDownloadStrategy,
+  hasNativeDownloadBridge,
   hasNativePrintBridge,
   isThermalPrintSupportedNatively,
   subscribeNativePrintResult,
   triggerNativePrint,
 } from './downloads';
-export type { NativePrintOutcome, NativePrintResultEvent } from './downloads';
+export type {
+  DownloadStrategy,
+  NativeDownloadResultEvent,
+  NativeDownloadStatus,
+  NativePrintOutcome,
+  NativePrintResultEvent,
+} from './downloads';
 export { getSessionStrategy, usesSameOriginBffCookies } from './auth';

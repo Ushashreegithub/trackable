@@ -1,3 +1,6 @@
+import { downloadViaNativeBridge } from '@/mobile/downloads';
+import { isAndroidApp } from '@/mobile/platform';
+
 /**
  * Browser API client. Every call goes through the same-origin BFF (/bff/...), which attaches
  * the session token. The server is the source of truth: nothing here caches inventory state
@@ -137,9 +140,27 @@ export function newIdempotencyKey(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-/** Download a protected file (export, document) through the BFF and hand it to the browser. */
+/** Download a protected file (export, document) through the BFF and hand it to the browser or Android native bridge. */
 export async function download(path: string, query?: Query): Promise<void> {
-  const resp = await fetch(bffUrl(path, query), { credentials: 'same-origin' });
+  const target = bffUrl(path, query);
+  if (isAndroidApp()) {
+    try {
+      await downloadViaNativeBridge(target);
+      return;
+    } catch (e) {
+      const nativeErr = e as Error & { status?: number; code?: string; serverRequestId?: string | null };
+      if (typeof nativeErr.status === 'number') {
+        throw new ApiError(
+          nativeErr.status,
+          { error: nativeErr.code, message: nativeErr.message },
+          nativeErr.serverRequestId ?? null,
+        );
+      }
+      throw e;
+    }
+  }
+
+  const resp = await fetch(target, { credentials: 'same-origin' });
   if (!resp.ok) {
     const body = await resp.json().catch(() => ({}));
     throw new ApiError(resp.status, body, resp.headers.get('x-request-id'));
