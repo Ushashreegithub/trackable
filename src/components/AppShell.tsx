@@ -97,6 +97,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Icons.logout size={20} />
             </button>
           </div>
+          <div className="mt-3 border-t border-white/5 pt-2.5">
+            <Link
+              href="/privacy-policy/"
+              className="block text-xs text-slate-400 transition hover:text-slate-200"
+            >
+              Privacy Policy
+            </Link>
+          </div>
         </div>
       </aside>
       {menuOpen && <div className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
