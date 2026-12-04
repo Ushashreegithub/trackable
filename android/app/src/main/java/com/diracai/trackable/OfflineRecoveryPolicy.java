@@ -116,6 +116,27 @@ final class OfflineRecoveryPolicy {
         return stripQueryAndFragment(currentUrl).equalsIgnoreCase(stripQueryAndFragment(errorUrl));
     }
 
+    static boolean isTrustedAppPage(String currentUrl, String serverUrl, String errorUrl, boolean allowDevHttp) {
+        return (
+            isValidServerUrl(serverUrl, allowDevHttp) &&
+            !isErrorPageUrl(currentUrl, errorUrl) &&
+            isSameOrigin(currentUrl, serverUrl)
+        );
+    }
+
+    static String classifyPrintJobOutcome(boolean cancelled, boolean failed, boolean submitted) {
+        if (cancelled) {
+            return "cancelled";
+        }
+        if (failed) {
+            return "failed";
+        }
+        if (!submitted) {
+            return "unknown";
+        }
+        return "submitted";
+    }
+
     /**
      * Redirect only upstream gateway failures (502/503/504) to the offline screen, allowing
      * Next.js / backend HTTP 404/403/500 responses to render normally.

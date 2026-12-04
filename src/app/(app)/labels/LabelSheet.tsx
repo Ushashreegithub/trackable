@@ -12,6 +12,12 @@ import { ActionError, Alert, Button, Card, ErrorState, LinkButton, Loading, Page
 import { TextArea, TextField } from '@/components/forms';
 import { Modal } from '@/components/Dialog';
 import { useToast } from '@/components/Toast';
+import {
+  hasNativePrintBridge,
+  isAndroidApp,
+  subscribeNativePrintResult,
+  triggerNativePrint,
+} from '@/mobile';
 
 /**
  * Label printing workflow. Labels are 100 × 60 mm, one per page, for thermal label printers
@@ -31,6 +37,7 @@ export function LabelSheet() {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [printNotice, setPrintNotice] = useState<{ tone: 'info' | 'bad'; text: string } | null>(null);
 
   const labels = useQueries({ queries: ids.map((id) => ({ queryKey: [`inventory/packages/${id}/label`, {}], queryFn: () => api<LabelData>(`inventory/packages/${id}/label`) })) });
   const details = useQueries({ queries: ids.map((id) => ({ queryKey: [`inventory/packages/${id}`, {}], queryFn: () => api<Package>(`inventory/packages/${id}`) })) });
@@ -38,7 +45,36 @@ export function LabelSheet() {
   useEffect(() => {
     const after = () => setConfirming(true);
     window.addEventListener('afterprint', after);
-    return () => window.removeEventListener('afterprint', after);
+    const unsubscribeNative = isAndroidApp()
+      ? subscribeNativePrintResult((result) => {
+          if (result.outcome === 'submitted') {
+            setPrintNotice(null);
+            setDone(false);
+            setConfirming(true);
+          } else if (result.outcome === 'cancelled') {
+            setPrintNotice({
+              tone: 'info',
+              text: result.message || 'Printing was cancelled. No print was recorded.',
+            });
+          } else if (result.outcome === 'unknown') {
+            setPrintNotice({
+              tone: 'info',
+              text:
+                result.message ||
+                "Print status could not be confirmed. No print was recorded — use 'Already printed? Record it' if the labels printed.",
+            });
+          } else {
+            setPrintNotice({
+              tone: 'bad',
+              text: result.message || 'Android Print Manager could not complete printing. No print was recorded.',
+            });
+          }
+        })
+      : () => undefined;
+    return () => {
+      window.removeEventListener('afterprint', after);
+      unsubscribeNative();
+    };
   }, []);
 
   if (!ids.length) return <Alert tone="info">No packages selected. Open labels from a receipt or package page.</Alert>;
@@ -79,6 +115,28 @@ export function LabelSheet() {
     }
   };
 
+  const handlePrint = () => {
+    setPrintNotice(null);
+    setDone(false);
+    if (isAndroidApp()) {
+      if (hasNativePrintBridge()) {
+        if (!triggerNativePrint()) {
+          setPrintNotice({
+            tone: 'bad',
+            text: "Android printing could not be started. Retry or use 'Already printed? Record it' if labels printed externally.",
+          });
+        }
+        return;
+      }
+      setPrintNotice({
+        tone: 'bad',
+        text: "Native Android printing is unavailable in this app build. Print from a web browser or use 'Already printed? Record it'.",
+      });
+      return;
+    }
+    window.print();
+  };
+
   return (
     <>
       <div className="no-print">
@@ -88,7 +146,7 @@ export function LabelSheet() {
           actions={
             <>
               {back && <LinkButton href={back.href}>← {back.label}</LinkButton>}
-              <Button onClick={() => window.print()} disabled={blocked.length === pkgs.length}>Print</Button>
+              <Button onClick={handlePrint} disabled={blocked.length === pkgs.length}>Print</Button>
             </>
           }
         />
@@ -99,6 +157,7 @@ export function LabelSheet() {
           </div>
           {reprints.length > 0 && <Alert tone="warn">Reprints keep the same package ID. Who reprinted and why is recorded.</Alert>}
           {blocked.length > 0 && <Alert tone="bad" title="Cannot print for:">{blocked.map((p) => `${p.package_id} (${p.blocking_reasons.join(', ') || p.status_display})`).join('; ')}</Alert>}
+          {printNotice && <div className="mt-3"><Alert tone={printNotice.tone}>{printNotice.text}</Alert></div>}
           <p className="mt-3 text-xs text-slate-500">After printing you will be asked to confirm, and only then is the print recorded.{!release && ' The first recorded print releases a package for put-away.'}</p>
           <Button variant="secondary" size="sm" className="mt-2" onClick={() => setConfirming(true)}>Already printed? Record it</Button>
         </Card>

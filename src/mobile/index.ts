@@ -20,5 +20,13 @@ export {
   openNativeAppSettings,
   supportsNativeHapticScanFeedback,
 } from './scanner';
-export { getDownloadStrategy, isThermalPrintSupportedNatively } from './downloads';
+export {
+  NATIVE_PRINT_RESULT_EVENT,
+  getDownloadStrategy,
+  hasNativePrintBridge,
+  isThermalPrintSupportedNatively,
+  subscribeNativePrintResult,
+  triggerNativePrint,
+} from './downloads';
+export type { NativePrintOutcome, NativePrintResultEvent } from './downloads';
 export { getSessionStrategy, usesSameOriginBffCookies } from './auth';

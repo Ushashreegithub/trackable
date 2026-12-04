@@ -6,6 +6,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Providers } from '@/app/providers';
+import { LabelSheet } from '@/app/(app)/labels/LabelSheet';
 import UnloadingPage from '@/app/(app)/unloading/page';
 import { AppShell } from '@/components/AppShell';
 import { Modal } from '@/components/Dialog';
@@ -14,23 +15,27 @@ import { SearchableSelect } from '@/components/SearchableSelect';
 import { ToastProvider } from '@/components/Toast';
 import { IssueForm } from '@/components/issuing/IssueForm';
 import { api, resetAuthRedirectState } from '@/lib/api';
-import { page, renderWithProviders } from '@/test/utils';
+import { mockFetch, page, renderWithProviders } from '@/test/utils';
 import type { MaterialRequest, User } from '@/lib/types';
 import {
   MobileBackBar,
   MobileBottomBar,
+  NATIVE_PRINT_RESULT_EVENT,
   classifyCameraError,
   getInAppHistory,
   handleAndroidBackPress,
+  hasNativePrintBridge,
   isAndroidApp,
   isNativeApp,
   parseInAppPath,
   recordRouteVisit,
   resetInAppHistory,
   shouldAutoFocusInput,
+  triggerNativePrint,
 } from './index';
 
 let mockPathname = '/scan';
+let mockSearchParams = new URLSearchParams();
 const mockBack = vi.fn();
 const mockPush = vi.fn();
 const mockReplace = vi.fn();
@@ -43,6 +48,7 @@ const mockExitApp = vi.fn(async () => undefined);
 vi.mock('next/navigation', () => ({
   usePathname: () => mockPathname,
   useRouter: () => ({ back: mockBack, push: mockPush, replace: mockReplace }),
+  useSearchParams: () => mockSearchParams,
 }));
 
 vi.mock('@capacitor/app', () => ({
@@ -55,6 +61,7 @@ vi.mock('@capacitor/app', () => ({
 
 beforeEach(() => {
   mockPathname = '/scan';
+  mockSearchParams = new URLSearchParams();
   mockBack.mockReset();
   mockPush.mockReset();
   mockReplace.mockReset();
@@ -1148,6 +1155,218 @@ describe('Phase 4.3B bugfix: Root Dashboard Back exits when no meaningful in-app
       nativeSpy.mockRestore();
       platformSpy.mockRestore();
       backSpy.mockRestore();
+    }
+  });
+});
+
+describe('Phase 4.4 Stage 1: Native Android printing', () => {
+  const pkgLabel = {
+    package_id: 'BAG-2026-0001',
+    package_type: '25 KG BAG',
+    material_code: 'CAL-AL2O3',
+    material_name: 'Calcined Alumina',
+    batch_number: 'LOT-42',
+    quantity: '0.025',
+    unit: 't',
+    grade: 'A',
+    expiry_date: '2027-06-01',
+    retest_date: null,
+    barcode_value: 'BAG-2026-0001',
+  };
+
+  const pkgDetail = {
+    id: 'pkg-1',
+    package_id: 'BAG-2026-0001',
+    receipt: 'rec-1',
+    label_print_count: 0,
+    allowed_actions: ['print_label', 'print_release_tag'],
+    blocking_reasons: [],
+    status_display: 'Created',
+  };
+
+  afterEach(() => {
+    delete (window as unknown as { TrackablePrintBridge?: unknown }).TrackablePrintBridge;
+  });
+
+  it('detects and invokes TrackablePrintBridge only in Android native app', () => {
+    const printCurrentPage = vi.fn();
+    (window as unknown as { TrackablePrintBridge?: { printCurrentPage: () => void } }).TrackablePrintBridge = {
+      printCurrentPage,
+    };
+
+    expect(hasNativePrintBridge()).toBe(false);
+    expect(triggerNativePrint()).toBe(false);
+    expect(printCurrentPage).not.toHaveBeenCalled();
+
+    const nativeSpy = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    try {
+      expect(hasNativePrintBridge()).toBe(true);
+      expect(triggerNativePrint()).toBe(true);
+      expect(printCurrentPage).toHaveBeenCalledTimes(1);
+
+      printCurrentPage.mockImplementation(() => {
+        throw new Error('bridge disconnected');
+      });
+      expect(triggerNativePrint()).toBe(false);
+    } finally {
+      nativeSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
+  });
+
+  it('preserves window.print and afterprint confirmation on desktop web', async () => {
+    mockSearchParams = new URLSearchParams('ids=pkg-1');
+    const windowPrintSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const bridgeSpy = vi.fn();
+    (window as unknown as { TrackablePrintBridge?: { printCurrentPage: () => void } }).TrackablePrintBridge = {
+      printCurrentPage: bridgeSpy,
+    };
+    const { calls } = mockFetch({
+      '/bff/inventory/packages/pkg-1/label': { body: pkgLabel },
+      '/bff/inventory/packages/pkg-1': { body: pkgDetail },
+      'POST /bff/inventory/packages/pkg-1/print-label': { body: { ok: true } },
+    });
+
+    try {
+      const user = userEvent.setup();
+      renderWithProviders(<LabelSheet />);
+      await screen.findByText('Print package labels');
+
+      await user.click(screen.getByRole('button', { name: 'Print' }));
+      expect(windowPrintSpy).toHaveBeenCalledTimes(1);
+      expect(bridgeSpy).not.toHaveBeenCalled();
+      expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
+
+      act(() => {
+        window.dispatchEvent(new Event('afterprint'));
+      });
+      expect(await screen.findByRole('dialog')).toHaveTextContent('Did the labels print correctly?');
+
+      await user.click(screen.getByRole('button', { name: 'Yes, record print' }));
+      await waitFor(() => {
+        expect(calls.some((c) => c.url === '/bff/inventory/packages/pkg-1/print-label' && c.init?.method === 'POST')).toBe(true);
+      });
+    } finally {
+      windowPrintSpy.mockRestore();
+    }
+  });
+
+  it('uses TrackablePrintBridge on Android and does not auto-record on submit or open modal on cancel/failure', async () => {
+    mockSearchParams = new URLSearchParams('ids=pkg-1&kind=release');
+    const windowPrintSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const nativeSpy = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    const printCurrentPage = vi.fn();
+    (window as unknown as { TrackablePrintBridge?: { printCurrentPage: () => void } }).TrackablePrintBridge = {
+      printCurrentPage,
+    };
+    const { calls } = mockFetch({
+      '/bff/inventory/packages/pkg-1/label': { body: pkgLabel },
+      '/bff/inventory/packages/pkg-1': { body: pkgDetail },
+      'POST /bff/inventory/packages/pkg-1/print-release-tag': { body: { ok: true } },
+    });
+
+    try {
+      const user = userEvent.setup();
+      renderWithProviders(<LabelSheet />);
+      await screen.findByText('Print release tags');
+
+      await user.click(screen.getByRole('button', { name: 'Print' }));
+      expect(printCurrentPage).toHaveBeenCalledTimes(1);
+      expect(windowPrintSpy).not.toHaveBeenCalled();
+      expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
+
+      // Cancel must NOT open confirmation modal or call backend
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(NATIVE_PRINT_RESULT_EVENT, {
+            detail: { outcome: 'cancelled', message: 'Printing was cancelled. No print was recorded.' },
+          }),
+        );
+      });
+      expect(await screen.findByText('Printing was cancelled. No print was recorded.')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      // Failure must NOT open confirmation modal or call backend
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(NATIVE_PRINT_RESULT_EVENT, {
+            detail: { outcome: 'failed', message: 'Android Print Manager failed to spool this print job.' },
+          }),
+        );
+      });
+      expect(await screen.findByText('Android Print Manager failed to spool this print job.')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
+
+      // Unknown/unavailable PrintJobInfo must NOT open confirmation modal or call backend
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(NATIVE_PRINT_RESULT_EVENT, {
+            detail: { outcome: 'unknown', message: "Print status could not be confirmed by Android Print Manager. No print was recorded — use 'Already printed? Record it' if the labels printed." },
+          }),
+        );
+      });
+      expect(await screen.findByText("Print status could not be confirmed by Android Print Manager. No print was recorded — use 'Already printed? Record it' if the labels printed.")).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
+
+      // Submitted opens confirmation modal, still waiting for explicit user confirmation
+      act(() => {
+        window.dispatchEvent(new CustomEvent(NATIVE_PRINT_RESULT_EVENT, { detail: { outcome: 'submitted' } }));
+      });
+      expect(await screen.findByRole('dialog')).toHaveTextContent('Did the labels print correctly?');
+      expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
+
+      await user.click(screen.getByRole('button', { name: 'Yes, record print' }));
+      await waitFor(() => {
+        expect(calls.some((c) => c.url === '/bff/inventory/packages/pkg-1/print-release-tag' && c.init?.method === 'POST')).toBe(true);
+      });
+
+      // Repeated print request after a completed/cancelled flow works cleanly and re-opens confirmation question (not stale done state)
+      await user.click(screen.getByRole('button', { name: 'Stay here' }));
+      await user.click(screen.getByRole('button', { name: 'Print' }));
+      expect(printCurrentPage).toHaveBeenCalledTimes(2);
+      act(() => {
+        window.dispatchEvent(new CustomEvent(NATIVE_PRINT_RESULT_EVENT, { detail: { outcome: 'submitted' } }));
+      });
+      expect(await screen.findByRole('dialog')).toHaveTextContent('Did the labels print correctly?');
+      expect(screen.getByRole('button', { name: 'Yes, record print' })).toBeInTheDocument();
+    } finally {
+      windowPrintSpy.mockRestore();
+      nativeSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
+  });
+
+  it('preserves manual Already printed fallback and handles missing native print bridge safely on Android', async () => {
+    mockSearchParams = new URLSearchParams('ids=pkg-1');
+    const windowPrintSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const nativeSpy = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    mockFetch({
+      '/bff/inventory/packages/pkg-1/label': { body: pkgLabel },
+      '/bff/inventory/packages/pkg-1': { body: pkgDetail },
+    });
+
+    try {
+      const user = userEvent.setup();
+      renderWithProviders(<LabelSheet />);
+      await screen.findByText('Print package labels');
+
+      await user.click(screen.getByRole('button', { name: 'Print' }));
+      expect(windowPrintSpy).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText("Native Android printing is unavailable in this app build. Print from a web browser or use 'Already printed? Record it'."),
+      ).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Already printed? Record it' }));
+      expect(await screen.findByRole('dialog')).toHaveTextContent('Did the labels print correctly?');
+    } finally {
+      windowPrintSpy.mockRestore();
+      nativeSpy.mockRestore();
+      platformSpy.mockRestore();
     }
   });
 });

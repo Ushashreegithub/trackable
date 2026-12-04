@@ -57,4 +57,27 @@ public class OfflineRecoveryPolicyTest {
         assertTrue(OfflineRecoveryPolicy.shouldShowOfflineScreenForHttpStatus(503));
         assertTrue(OfflineRecoveryPolicy.shouldShowOfflineScreenForHttpStatus(504));
     }
+
+    @Test
+    public void trustedAppPageRejectsUntrustedOriginsAndErrorPages() {
+        assertTrue(OfflineRecoveryPolicy.isTrustedAppPage(PROD_URL + "/labels?ids=pkg-1", PROD_URL, ERROR_URL, false));
+        assertFalse(OfflineRecoveryPolicy.isTrustedAppPage("https://evil.com/labels?ids=pkg-1", PROD_URL, ERROR_URL, false));
+        assertFalse(OfflineRecoveryPolicy.isTrustedAppPage(ERROR_URL, PROD_URL, ERROR_URL, false));
+        assertFalse(OfflineRecoveryPolicy.isTrustedAppPage(ERROR_URL + "?retry=1", PROD_URL, ERROR_URL, false));
+        assertFalse(OfflineRecoveryPolicy.isTrustedAppPage(null, PROD_URL, ERROR_URL, false));
+        assertFalse(OfflineRecoveryPolicy.isTrustedAppPage("http://10.0.2.2:3000/labels", "http://10.0.2.2:3000", ERROR_URL, false));
+        assertTrue(OfflineRecoveryPolicy.isTrustedAppPage("http://10.0.2.2:3000/labels", "http://10.0.2.2:3000", ERROR_URL, true));
+    }
+
+    @Test
+    public void printJobOutcomeClassificationHandlesCancelFailureUnknownAndSubmitted() {
+        assertEquals("cancelled", OfflineRecoveryPolicy.classifyPrintJobOutcome(true, false, false));
+        assertEquals("cancelled", OfflineRecoveryPolicy.classifyPrintJobOutcome(true, false, true));
+        assertEquals("cancelled", OfflineRecoveryPolicy.classifyPrintJobOutcome(true, true, true));
+        assertEquals("failed", OfflineRecoveryPolicy.classifyPrintJobOutcome(false, true, false));
+        assertEquals("failed", OfflineRecoveryPolicy.classifyPrintJobOutcome(false, true, true));
+        // Null/unavailable PrintJobInfo, STATE_CREATED, or unknown states must report unknown, not cancelled or submitted
+        assertEquals("unknown", OfflineRecoveryPolicy.classifyPrintJobOutcome(false, false, false));
+        assertEquals("submitted", OfflineRecoveryPolicy.classifyPrintJobOutcome(false, false, true));
+    }
 }
