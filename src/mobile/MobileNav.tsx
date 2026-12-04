@@ -181,7 +181,16 @@ export function MobileBottomBar({ user, unreadCount, onLogout }: {
             </div>
           ))}
 
-          <div className="border-t border-slate-100 pt-3">
+          <div className="space-y-3 border-t border-slate-100 pt-3">
+            <div className="text-center">
+              <Link
+                href="/privacy-policy/"
+                onClick={() => setMoreOpen(false)}
+                className="inline-flex min-h-[36px] items-center justify-center px-3 text-xs font-medium text-slate-500 underline decoration-slate-300 underline-offset-2 active:text-slate-700"
+              >
+                Privacy Policy
+              </Link>
+            </div>
             <button
               type="button"
               onClick={() => {

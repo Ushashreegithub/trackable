@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import Link from 'next/link';
 import { Logo } from '@/components/brand/Logo';
 import { FlowIllustration } from './FlowIllustration';
 import { LoginForm } from './LoginForm';
@@ -42,6 +43,14 @@ export default function LoginPage() {
             <Suspense><LoginForm /></Suspense>
           </div>
           <p className="mt-6 text-center text-xs text-slate-400">Access is role-based and every action is recorded.</p>
+          <p className="mt-2 text-center text-xs text-slate-500">
+            <Link
+              href="/privacy-policy/"
+              className="underline decoration-slate-300 underline-offset-2 transition hover:text-slate-700"
+            >
+              Privacy Policy
+            </Link>
+          </p>
         </div>
       </section>
     </main>
