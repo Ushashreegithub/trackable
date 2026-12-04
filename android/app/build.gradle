@@ -3,12 +3,23 @@ apply plugin: 'com.android.application'
 android {
     namespace = "com.diracai.trackable"
     compileSdk = rootProject.ext.compileSdkVersion
+    def envVersionCode = System.getenv("ANDROID_VERSION_CODE")
+    def envVersionName = System.getenv("ANDROID_VERSION_NAME")
+    def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    def keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    def keyAliasEnv = System.getenv("ANDROID_KEY_ALIAS")
+    def keyPasswordEnv = System.getenv("ANDROID_KEY_PASSWORD")
+    def hasReleaseSigning = [keystorePath, keystorePassword, keyAliasEnv, keyPasswordEnv].every {
+        it != null && !it.trim().isEmpty()
+    }
     defaultConfig {
         applicationId "com.diracai.trackable"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode (envVersionCode != null && envVersionCode.trim().isInteger() && envVersionCode.trim().toInteger() > 0
+            ? envVersionCode.trim().toInteger()
+            : 1)
+        versionName (envVersionName != null && !envVersionName.trim().isEmpty() ? envVersionName.trim() : "1.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +27,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    if (hasReleaseSigning) {
+        signingConfigs {
+            release {
+                storeFile file(keystorePath)
+                storePassword keystorePassword
+                keyAlias keyAliasEnv
+                keyPassword keyPasswordEnv
+            }
+        }
+    }
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
