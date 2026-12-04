@@ -800,7 +800,7 @@ public class MainActivity extends BridgeActivity {
                     );
                 }
             }
-        } catch (IllegalArgumentException | RuntimeException ex) {
+        } catch (RuntimeException ex) {
             notifyDownloadError(capBridge, webView, requestId, 0, "open_failed", "Saved file could not be opened.", null);
         }
     }
