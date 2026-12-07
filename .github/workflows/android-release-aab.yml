@@ -1,0 +1,200 @@
+name: android-release-aab
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Positive Android versionCode (must increase for every Play upload)"
+        required: true
+        default: "1"
+        type: string
+      version_name:
+        description: "Android versionName"
+        required: true
+        default: "1.0.0"
+        type: string
+      server_url:
+        description: "Production HTTPS URL"
+        required: false
+        default: "https://calderys.diracai.com"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-release-aab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate release inputs and decode upload keystore
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Required GitHub secret $name is missing."
+              exit 1
+            fi
+          done
+
+          if ! [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || [ "$VERSION_CODE" -gt 2100000000 ]; then
+            echo "::error::version_code must be a positive integer no greater than 2100000000."
+            exit 1
+          fi
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::version_name cannot be empty."
+            exit 1
+          fi
+
+          KEYSTORE="$RUNNER_TEMP/upload-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          if [ ! -s "$KEYSTORE" ]; then
+            echo "::error::Decoded keystore is empty."
+            exit 1
+          fi
+
+          keytool -list -keystore "$KEYSTORE" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -alias "$ANDROID_KEY_ALIAS" >/dev/null
+
+          echo "keystore_path=$KEYSTORE" >> "$GITHUB_OUTPUT"
+          echo "Release inputs and upload keystore validated."
+
+      - name: Validate production URL and sync Capacitor
+        shell: bash
+        env:
+          CAPACITOR_ENV: production
+          CAPACITOR_PROD_SERVER_URL: ${{ inputs.server_url || vars.CAPACITOR_PROD_SERVER_URL || 'https://calderys.diracai.com' }}
+        run: |
+          set -euo pipefail
+          URL_CLEAN="$(printf '%s' "$CAPACITOR_PROD_SERVER_URL" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s:/*$::')"
+          if [ -z "$URL_CLEAN" ]; then
+            echo "::error::Production server URL is required."
+            exit 1
+          fi
+          export CAPACITOR_PROD_SERVER_URL="$URL_CLEAN"
+
+          node <<'NODE'
+          const raw = process.env.CAPACITOR_PROD_SERVER_URL || "";
+          let u;
+          try { u = new URL(raw); } catch {
+            console.error("::error::Production URL is invalid.");
+            process.exit(1);
+          }
+          const host = u.hostname.toLowerCase();
+          const blocked = new Set(["localhost", "127.0.0.1", "0.0.0.0", "10.0.2.2", "::1",
+            "example.com", "example.org", "example.net", "your-domain.com"]);
+          if (u.protocol !== "https:" || blocked.has(host) || host.endsWith(".example.com") ||
+              host.endsWith(".example") || host.includes("your-domain")) {
+            console.error("::error::Production URL must be a real HTTPS domain.");
+            process.exit(1);
+          }
+          NODE
+
+          npx cap sync android
+
+          EXPECTED_URL="$CAPACITOR_PROD_SERVER_URL" node <<'NODE'
+          const fs = require("fs");
+          const cfg = JSON.parse(fs.readFileSync(
+            "android/app/src/main/assets/capacitor.config.json", "utf8"));
+          if (!cfg.server || cfg.server.url !== process.env.EXPECTED_URL ||
+              cfg.server.cleartext !== false || cfg.server.androidScheme !== "https") {
+            console.error("::error::Capacitor config does not contain the expected secure production URL.");
+            process.exit(1);
+          }
+          console.log("Verified secure production URL in generated Capacitor config.");
+          NODE
+
+      - name: Build signed Release AAB
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ inputs.version_code }}
+          ANDROID_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew clean bundleRelease
+
+      - name: Verify AAB signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAB="android/app/build/outputs/bundle/release/app-release.aab"
+          if [ ! -s "$AAB" ]; then
+            echo "::error::Expected Release AAB was not generated."
+            exit 1
+          fi
+
+          # A self-signed upload certificate is expected. Do not use -strict:
+          # strict mode can fail solely because the certificate is not a public CA.
+          unzip -Z1 "$AAB" | grep -Eiq '^META-INF/[^/]+\.(SF|RSA|DSA|EC)$' || {
+            echo "::error::AAB does not contain expected JAR signature files."
+            exit 1
+          }
+          jarsigner -verify -verbose -certs "$AAB" > "$RUNNER_TEMP/jarsigner-verification.txt" 2>&1 || {
+            cat "$RUNNER_TEMP/jarsigner-verification.txt"
+            echo "::error::AAB signature verification failed."
+            exit 1
+          }
+          grep -Eiq 'jar verified\.' "$RUNNER_TEMP/jarsigner-verification.txt" || {
+            cat "$RUNNER_TEMP/jarsigner-verification.txt"
+            echo "::error::jarsigner did not confirm that the AAB is verified."
+            exit 1
+          }
+          echo "Release AAB signature verified (self-signed upload certificate)."
+
+      - name: Upload signed AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: calderys-traceable-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove temporary upload keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/upload-keystore.jks"
