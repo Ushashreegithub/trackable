@@ -262,7 +262,7 @@ describe('Offline recovery screen (mobile-web/error.html)', () => {
     const { btn, status } = mountErrorHtml();
     btn.click();
     expect(btn.disabled).toBe(false);
-    expect(status.textContent).toMatch(/Close and reopen Trackable/i);
+    expect(status.textContent).toMatch(/Close and reopen Calderys Traceable/i);
     document.body.innerHTML = '';
   });
 });
@@ -1547,7 +1547,7 @@ describe('Phase 4.4 Stage 2: Native Android downloads', () => {
     const platformSpy = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
     try {
       await expect(download('reports/current-stock', { export: 'csv' })).rejects.toThrow(
-        'File downloads require an updated Trackable Android app build.',
+        'File downloads require an updated Calderys Traceable Android app build.',
       );
     } finally {
       nativeSpy.mockRestore();

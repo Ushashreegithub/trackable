@@ -7,7 +7,7 @@ import './globals.css';
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: { default: 'Trackable', template: '%s · Trackable' },
+  title: { default: 'Calderys Traceable', template: '%s · Calderys Traceable' },
   description: 'Warehouse material traceability',
 };
 

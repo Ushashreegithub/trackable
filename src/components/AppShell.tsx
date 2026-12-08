@@ -73,7 +73,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen lg:pl-72">
       <aside className={cx('no-print fixed inset-y-0 left-0 z-40 flex w-72 flex-col bg-slate-950 transition-transform lg:translate-x-0', menuOpen ? 'translate-x-0' : '-translate-x-full')}>
         <div className="flex h-16 flex-none items-center px-5">
-          <Link href="/" aria-label="Trackable home"><Logo size={36} tone="light" subtitle="Material traceability" /></Link>
+          <Link href="/" aria-label="Calderys Traceable home"><Logo size={36} tone="light" subtitle="Material traceability" /></Link>
         </div>
         <nav aria-label="Main" className="sidebar-scroll flex-1 overflow-y-auto px-3 py-4">
           <ul className="space-y-1">{main.map((item) => link(item))}</ul>

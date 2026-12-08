@@ -1,25 +1,22 @@
-import { useId } from 'react';
+import Image from 'next/image';
 
-/** Trackable mark: a tagged bag with a scan line — "every bag, traced". */
+/** Calderys Traceable brand mark reusing the official Calderys logo. */
 export function LogoMark({ size = 36, className }: { size?: number; className?: string }) {
-  const id = useId().replace(/:/g, '');
   return (
-    <svg width={size} height={size} viewBox="0 0 48 48" className={className} role="img" aria-label="Trackable logo">
-      <defs>
-        <linearGradient id={`g${id}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#4f46e5" />
-          <stop offset="1" stopColor="#0ea5e9" />
-        </linearGradient>
-      </defs>
-      <rect width="48" height="48" rx="12" fill={`url(#g${id})`} />
-      {/* bag */}
-      <path d="M15 17h18l1.6 18.2a1.8 1.8 0 0 1-1.8 1.8H15.2a1.8 1.8 0 0 1-1.8-1.8z" fill="#fff" />
-      <path d="M19.5 17v-2.5a4.5 4.5 0 0 1 9 0V17" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
-      {/* barcode on the bag */}
-      <path d="M18.5 23v8M21 23v8M24.5 23v8M27 23v8M29.5 23v8" stroke="#4338ca" strokeWidth="1.6" />
-      {/* scan line */}
-      <path d="M10 27h28" stroke="#22d3ee" strokeWidth="2.2" strokeLinecap="round" opacity="0.95" />
-    </svg>
+    <span
+      className={`inline-flex flex-none items-center justify-center rounded-lg bg-white px-2.5 py-1.5 shadow-sm ring-1 ring-slate-200/80 ${className ?? ''}`}
+      style={{ height: size }}
+    >
+      <Image
+        src="/calderys-logo.png"
+        alt="Calderys Traceable logo"
+        width={430}
+        height={111}
+        unoptimized
+        priority
+        className="h-full w-auto object-contain"
+      />
+    </span>
   );
 }
 
@@ -28,7 +25,7 @@ export function Logo({ size = 36, tone = 'dark', subtitle }: { size?: number; to
     <span className="flex items-center gap-3">
       <LogoMark size={size} />
       <span className="leading-tight">
-        <span className={`block text-lg font-bold tracking-tight ${tone === 'light' ? 'text-white' : 'text-slate-900'}`}>Trackable</span>
+        <span className={`block text-lg font-bold tracking-tight ${tone === 'light' ? 'text-white' : 'text-slate-900'}`}>Calderys Traceable</span>
         {subtitle && <span className={`block text-xs ${tone === 'light' ? 'text-indigo-100/80' : 'text-slate-500'}`}>{subtitle}</span>}
       </span>
     </span>

@@ -1,10 +1,20 @@
+
 import { NextRequest, NextResponse } from 'next/server';
 
-// Page routes need a session cookie; the API proxy (/bff) answers 401 itself.
+// Public pages and assets do not require a session cookie.
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  if (pathname === '/privacy-policy' || pathname === '/privacy-policy/') return NextResponse.next();
+
+  if (
+    pathname === '/privacy-policy' ||
+    pathname === '/privacy-policy/' ||
+    pathname === '/calderys-logo.png'
+  ) {
+    return NextResponse.next();
+  }
+
   if (req.cookies.get('tk_refresh')) return NextResponse.next();
+
   const url = req.nextUrl.clone();
   url.pathname = '/login';
   url.search = `?next=${encodeURIComponent(req.nextUrl.pathname + req.nextUrl.search)}`;
@@ -12,5 +22,5 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!login|privacy-policy/?$|auth/|bff/|_next/|favicon.ico|icon.svg|robots.txt).*)'],
+  matcher: ['/((?!login|privacy-policy/?$|calderys-logo\\.png$|auth/|bff/|_next/|favicon.ico|icon.svg|robots.txt).*)'],
 };

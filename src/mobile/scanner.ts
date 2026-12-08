@@ -64,7 +64,7 @@ export function classifyCameraError(error: unknown, nativeSettingsAvailable = ha
       kind: 'permission',
       showSettingsAction: nativeSettingsAvailable,
       message: nativeSettingsAvailable
-        ? 'Camera permission is denied. Enable Camera access for Trackable in Android App Settings, then return to scan — or enter the code manually.'
+        ? 'Camera permission is denied. Enable Camera access for Calderys Traceable in Android App Settings, then return to scan — or enter the code manually.'
         : 'Camera permission is denied. Allow camera access in your browser or device settings, or enter the code manually.',
     };
   }

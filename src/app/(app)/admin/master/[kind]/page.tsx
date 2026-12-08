@@ -40,7 +40,7 @@ function MasterList({ slug }: { slug: string }) {
 
   return (
     <>
-      <PageHeader title="Master data" subtitle="Reference lists used across Trackable. Changes are recorded in the audit trail."
+      <PageHeader title="Master data" subtitle="Reference lists used across Calderys Traceable. Changes are recorded in the audit trail."
         actions={<Button onClick={() => setEditing('new')}>+ Add {kind.noun}</Button>} />
 
       <nav aria-label="Master data types" className="mb-5 flex gap-2 overflow-x-auto pb-1">

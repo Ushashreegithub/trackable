@@ -56,7 +56,7 @@ export function downloadViaNativeBridge(relativeBffPath: string): Promise<Native
   }
   const bridge = getDownloadBridge();
   if (typeof bridge?.downloadBffPath !== 'function') {
-    return Promise.reject(new Error('File downloads require an updated Trackable Android app build.'));
+    return Promise.reject(new Error('File downloads require an updated Calderys Traceable Android app build.'));
   }
   if (!relativeBffPath.startsWith('/bff/')) {
     return Promise.reject(new Error('Invalid download path.'));

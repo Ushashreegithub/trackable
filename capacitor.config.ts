@@ -64,7 +64,7 @@ function resolveServer(): CapacitorConfig['server'] {
 
 const config: CapacitorConfig = {
   appId: 'com.diracai.trackable',
-  appName: 'Trackable',
+  appName: 'Calderys Traceable',
   webDir: 'mobile-web',
   server: resolveServer(),
   android: {
@@ -76,7 +76,7 @@ const config: CapacitorConfig = {
     SplashScreen: {
       launchShowDuration: 1500,
       launchAutoHide: true,
-      backgroundColor: '#0f172a',
+      backgroundColor: '#ffffff',
       androidScaleType: 'CENTER_CROP',
       showSpinner: false,
     },
